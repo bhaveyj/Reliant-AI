@@ -1,0 +1,231 @@
+from contextlib import ExitStack
+from dataclasses import asdict, dataclass, field
+import json
+import sqlite3
+from typing import Any
+
+from openai import OpenAI
+from openai.types.responses import ResponseInputParam
+
+from reliant_ai.agent.baseline import (
+    AgentCase,
+    AgentError,
+    RetryableAgentError,
+    ToolExchange,
+    ToolPlan,
+    ask_model,
+    finish_case,
+    get_agent_case,
+    openai_client,
+    run_tool,
+)
+from reliant_ai.agent.tools import TOOL_DESCRIPTIONS
+from reliant_ai.storage.checkpoints import (
+    Checkpoint,
+    Resolution,
+    WorkflowError,
+    claim_ready_run,
+    current_time_ms,
+    pause_run,
+    save_step,
+)
+
+
+MAX_MODEL_ATTEMPTS = 3
+RETRY_DELAY_MS = 1000
+
+
+@dataclass(slots=True)
+class _Snapshot:
+    items: ResponseInputParam
+    retry_attempts: int = 0
+    trace: list[ToolExchange] = field(default_factory=list)
+    planned_tool: ToolPlan | None = None
+    served_model: str | None = None
+    version: int = 1
+
+    @classmethod
+    def restore(cls, checkpoint: Checkpoint, case: AgentCase) -> "_Snapshot":
+        raw = checkpoint.snapshot
+        if raw.get("version") != 1:
+            raise WorkflowError("Unsupported checkpoint version.")
+        plan = raw.get("planned_tool")
+        return cls(
+            items=raw["items"] or case.initial_inputs(),
+            retry_attempts=raw["retry_attempts"],
+            trace=[ToolExchange(**item) for item in raw.get("trace", [])],
+            planned_tool=ToolPlan(**plan) if plan else None,
+            served_model=raw.get("served_model"),
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class _Advance:
+    phase: str
+    event: str
+    details: dict[str, Any] = field(default_factory=dict)
+    resolution: Resolution | None = None
+    retry_at_ms: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class CheckpointSummary:
+    sequence: int
+    phase: str
+    planned_tool: str | None
+    completed_tools: int
+    retry_attempts: int
+
+
+@dataclass(frozen=True, slots=True)
+class RunProgress:
+    run_id: str
+    status: str
+    outcome: str | None
+    resolution_code: str | None
+    reply: str | None
+    served_model: str | None
+    available_at_ms: int
+    checkpoints: list[CheckpointSummary]
+
+
+@dataclass(frozen=True, slots=True)
+class WorkResult:
+    started_from: int | None
+    steps: int
+    progress: RunProgress
+
+
+def work_once(
+    connection: sqlite3.Connection,
+    *,
+    run_id: str | None = None,
+    max_steps: int | None = None,
+    client: OpenAI | None = None,
+) -> WorkResult | None:
+    if max_steps is not None and max_steps < 1:
+        raise ValueError("max_steps must be at least 1.")
+
+    claimed = claim_ready_run(connection, run_id)
+    if claimed is None:
+        return None if run_id is None else WorkResult(None, 0, inspect_run(connection, run_id))
+    claim, checkpoint = claimed
+    started_from = checkpoint.sequence
+    steps = 0
+
+    with ExitStack() as resources:
+        try:
+            case = get_agent_case(connection, claim.run_id)
+            snapshot = _Snapshot.restore(checkpoint, case)
+            while max_steps is None or steps < max_steps:
+                if checkpoint.phase == "need_model":
+                    if client is None:
+                        client = resources.enter_context(openai_client())
+                    advance = _advance_model(client, case, snapshot)
+                elif checkpoint.phase == "tool_planned":
+                    advance = _advance_tool(connection, claim.run_id, snapshot)
+                else:
+                    raise WorkflowError(f"Cannot execute checkpoint phase {checkpoint.phase!r}.")
+
+                next_checkpoint = Checkpoint(checkpoint.sequence + 1, advance.phase, asdict(snapshot))
+                save_step(
+                    connection, claim, next_checkpoint,
+                    kind=advance.event, details=advance.details, resolution=advance.resolution,
+                    retry_at_ms=advance.retry_at_ms,
+                )
+                checkpoint = next_checkpoint
+                steps += 1
+                if advance.resolution is not None or advance.retry_at_ms is not None:
+                    break
+            else:
+                pause_run(connection, claim, checkpoint)
+        except BaseException as error:
+            try:
+                pause_run(connection, claim, checkpoint)
+            except (sqlite3.Error, WorkflowError) as release_error:
+                error.add_note(f"Could not release the worker claim: {release_error}")
+            raise
+
+    return WorkResult(started_from, steps, inspect_run(connection, claim.run_id))
+
+
+def _advance_model(client: OpenAI, case: AgentCase, snapshot: _Snapshot) -> _Advance:
+    try:
+        turn = ask_model(client, case, snapshot.items, snapshot.trace)
+    except RetryableAgentError:
+        snapshot.retry_attempts += 1
+        if snapshot.retry_attempts < MAX_MODEL_ATTEMPTS:
+            delay = RETRY_DELAY_MS * 2 ** (snapshot.retry_attempts - 1)
+            return _Advance(
+                "need_model", "model.retry_scheduled", {"retry_attempts": snapshot.retry_attempts},
+                retry_at_ms=current_time_ms() + delay,
+            )
+        return _failed_model(case, snapshot, "retry_budget_exhausted")
+    except AgentError:
+        return _failed_model(case, snapshot, "model_failed")
+
+    snapshot.served_model = turn.model_id
+    snapshot.items.extend(turn.items)
+    snapshot.planned_tool = turn.plan
+    if turn.plan:
+        tool_name = turn.plan.name if turn.plan.name in TOOL_DESCRIPTIONS else "unknown_tool"
+        return _Advance("tool_planned", "tool.planned", {"tool": tool_name, "call_id": turn.plan.call_id})
+
+    outcome, reply = finish_case(case.intent, snapshot.trace, turn.reply)
+    if outcome in ("order_status", "refunded"):
+        resolution = Resolution("completed", outcome, outcome, reply)
+    else:
+        resolution = Resolution("escalated", "referred", outcome, reply)
+    return _Advance("done", "run.finished", {"outcome": resolution.outcome}, resolution)
+
+
+def _failed_model(case: AgentCase, snapshot: _Snapshot, reason: str) -> _Advance:
+    outcome, reply = finish_case(case.intent, snapshot.trace, "")
+    if outcome == "refunded":
+        resolution = Resolution("completed", outcome, outcome, reply)
+    else:
+        resolution = Resolution("failed", "system_error", reason, "The support request could not be completed.")
+    return _Advance("done", "run.finished", {"outcome": resolution.outcome, "reason": reason}, resolution)
+
+
+def _advance_tool(connection: sqlite3.Connection, run_id: str, snapshot: _Snapshot) -> _Advance:
+    plan = snapshot.planned_tool
+    if plan is None:
+        raise WorkflowError("The tool checkpoint has no planned call.")
+    exchange = run_tool(connection, run_id, plan, len(snapshot.trace) + 1)
+    snapshot.trace.append(exchange)
+    snapshot.items.append(exchange.as_input())
+    snapshot.planned_tool = None
+    return _Advance("need_model", "tool.completed", {"tool": exchange.name, "call_id": exchange.call_id})
+
+
+def inspect_run(connection: sqlite3.Connection, run_id: str) -> RunProgress:
+    rows = connection.execute(
+        """
+        SELECT r.status, r.outcome, r.resolution_code, r.reply, r.available_at_ms,
+               c.sequence, c.phase, c.snapshot_json
+        FROM runs AS r LEFT JOIN checkpoints AS c ON c.run_id = r.id
+        WHERE r.id = ? ORDER BY c.sequence
+        """,
+        (run_id,),
+    ).fetchall()
+    if not rows:
+        raise ValueError("Unknown run ID.")
+    if rows[0]["sequence"] is None:
+        raise WorkflowError("The run has no checkpoint.")
+
+    summaries = []
+    for row in rows:
+        snapshot = json.loads(row["snapshot_json"])
+        plan = snapshot.get("planned_tool")
+        name = plan["name"] if plan else None
+        if name is not None and name not in TOOL_DESCRIPTIONS:
+            name = "unknown_tool"
+        summaries.append(CheckpointSummary(
+            row["sequence"], row["phase"], name, len(snapshot.get("trace", [])), snapshot["retry_attempts"],
+        ))
+    first = rows[0]
+    return RunProgress(
+        run_id, first["status"], first["outcome"], first["resolution_code"], first["reply"],
+        snapshot.get("served_model"), first["available_at_ms"], summaries,
+    )

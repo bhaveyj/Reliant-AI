@@ -10,10 +10,12 @@ import sys
 from .agent.baseline import DEFAULT_MODEL_ID, DEFAULT_PROMPT_VERSION, AgentError, openai_client, run_case
 from .domain.cases import CaseInput, CaseIntent, RunVersions
 from .domain.returns import DEFAULT_POLICY_VERSION
+from .storage.checkpoints import WorkflowError
 from .storage.database import UnsupportedSchemaError, connect_database, initialize_database
 from .storage.demo import seed_demo_orders
 from .storage.intake import submit_case
 from .storage.refunds import check_return_policy, list_refunds, lookup_order, request_refund
+from .workflow.worker import inspect_run, work_once
 
 
 def _doctor(_: Namespace) -> int:
@@ -78,6 +80,20 @@ def _run_case(args: Namespace) -> int:
     return 0
 
 
+def _work_case(args: Namespace) -> int:
+    with connect_database(args.db) as connection:
+        result = work_once(connection, run_id=args.run_id, max_steps=args.max_steps)
+    print(json.dumps(asdict(result) if result else {"status": "idle"}, indent=2))
+    return 0
+
+
+def _inspect_case(args: Namespace) -> int:
+    with connect_database(args.db) as connection:
+        result = inspect_run(connection, args.run_id)
+    print(json.dumps(asdict(result), indent=2))
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = ArgumentParser(prog="python -m reliant_ai")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -124,13 +140,25 @@ def main(argv: Sequence[str] | None = None) -> int:
     baseline.add_argument("--run-id", required=True)
     baseline.set_defaults(handler=_run_case)
 
+    worker = commands.add_parser(
+        "work-case", parents=[database_options], help="process or resume one queued run",
+    )
+    worker.add_argument("--run-id", help="defaults to the oldest ready run")
+    worker.add_argument("--max-steps", type=int, help="pause after saving this many checkpoint steps")
+    worker.set_defaults(handler=_work_case)
+    inspection = commands.add_parser(
+        "inspect-case", parents=[database_options], help="show run state and checkpoint history",
+    )
+    inspection.add_argument("--run-id", required=True)
+    inspection.set_defaults(handler=_inspect_case)
+
     args = parser.parse_args(argv)
     try:
         return args.handler(args)
     except ValueError as error:
         print(str(error), file=sys.stderr)
         return 2
-    except (AgentError, OSError, sqlite3.Error, UnsupportedSchemaError) as error:
+    except (AgentError, OSError, sqlite3.Error, UnsupportedSchemaError, WorkflowError) as error:
         print(str(error), file=sys.stderr)
         return 1
 

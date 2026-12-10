@@ -1,5 +1,4 @@
 from dataclasses import dataclass
-import json
 import sqlite3
 from time import time_ns
 from uuid import uuid4
@@ -15,6 +14,7 @@ from reliant_ai.domain.returns import (
 )
 
 from .database import write_transaction
+from .events import append_run_event
 
 
 @dataclass(frozen=True, slots=True)
@@ -136,19 +136,13 @@ def _record_refund(connection: sqlite3.Connection, refund: RefundRecord) -> None
             refund.amount_cents, refund.created_at_ms,
         ),
     )
-    details = json.dumps({
-        "refund_id": refund.id,
-        "order_ref": refund.order_ref,
-        "amount_cents": refund.amount_cents,
-    })
-    connection.execute(
-        """
-        INSERT INTO run_events (run_id, sequence, kind, actor_type, details_json, occurred_at_ms)
-        SELECT ?, COALESCE(MAX(sequence), 0) + 1, 'refund.recorded', 'system', ?, ?
-        FROM run_events
-        WHERE run_id = ?
-        """,
-        (refund.run_id, details, refund.created_at_ms, refund.run_id),
+    append_run_event(
+        connection,
+        refund.run_id,
+        kind="refund.recorded",
+        actor_type="system",
+        details={"refund_id": refund.id, "order_ref": refund.order_ref, "amount_cents": refund.amount_cents},
+        occurred_at_ms=refund.created_at_ms,
     )
 
 

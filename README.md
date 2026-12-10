@@ -82,9 +82,30 @@ python -m reliant_ai refund-ledger --db $db
 
 Run `python -m pytest tests/test_agent.py` to exercise the SDK integration with scripted API responses. These tests use the real tool functions and SQLite ledger without credentials. Live API smoke verification is pending. [OpenAI function calling guide](https://developers.openai.com/api/docs/guides/function-calling)
 
+## Try checkpoint pause and resume
+
+With `OPENAI_API_KEY` set and the virtual environment active, run the following in PowerShell.
+
+```powershell
+$db = "data/f04-demo.sqlite3"
+python -m reliant_ai init-db --db $db
+python -m reliant_ai seed-demo --db $db
+$case = python -m reliant_ai submit-case --db $db --idempotency-key checkpoint-refund --customer-ref customer-101 --order-ref order-205 --intent refund_request --message "Please refund my order." | ConvertFrom-Json
+
+python -m reliant_ai work-case --db $db --run-id $case.run_id --max-steps 1
+python -m reliant_ai inspect-case --db $db --run-id $case.run_id
+python -m reliant_ai work-case --db $db --run-id $case.run_id
+python -m reliant_ai inspect-case --db $db --run-id $case.run_id
+python -m reliant_ai refund-ledger --db $db
+```
+
+The first worker saves one step and releases the run. When that step is a model tool selection, the checkpoint is `tool_planned`. A new worker loads the saved call, executes it, and adds its result under the original call ID. Inspection shows checkpoint phases and tool names while provider transcripts stay in SQLite.
+
+Run `python -m pytest tests/test_worker.py` for the same storage and resume checks with scripted responses. The worker supports a controlled pause. Automatic takeover after an abrupt process exit is planned for F06. The `run-case` command still runs the restart-from-intake baseline.
+
 ## Project status
 
-The single-agent baseline is implemented and verified with scripted Responses API replies. The next feature adds persistent workflow checkpoints.
+The single-agent baseline and checkpointed worker are verified with scripted Responses API replies. The next feature adds human review and escalation.
 
 - [Feature roadmap and acceptance criteria](docs/implementation-plan.md)
 - [Initial SQLite migration](src/reliant_ai/storage/migrations/001_initial.sql)

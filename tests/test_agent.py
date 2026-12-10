@@ -34,11 +34,13 @@ def message(text):
 
 
 @contextmanager
-def scripted_openai(turns):
+def scripted_openai(turns, before_request=None):
     requests = []
 
     def respond(request):
         assert request.method == "POST" and request.url.path == "/v1/responses"
+        if before_request:
+            before_request()
         payload = json.loads(request.content)
         requests.append(payload)
         turn = turns[len(requests) - 1]

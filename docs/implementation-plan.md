@@ -36,8 +36,8 @@ The API and CLI call the same application services. The workflow coordinates mod
 | F01 | SQLite storage and case intake | F00 | Complete |
 | F02 | Order, policy, and refund tools | F01 | Complete |
 | F03 | Real tool-calling baseline | F02 | Implemented, live smoke pending |
-| F04 | Checkpointed execution | F03 | Next |
-| F05 | Human review and escalation | F04 | Planned |
+| F04 | Checkpointed execution | F03 | Complete |
+| F05 | Human review and escalation | F04 | Next |
 | F06 | Crash recovery and replay | F05 | Planned |
 | F07 | Operator API, traces, and metrics | F06 | Planned |
 | F08 | Evaluation harness and benchmark | F07 | Planned |
@@ -79,6 +79,8 @@ Add an OpenAI Responses API adapter and a bounded single-agent loop. Validate to
 Add a worker that claims queued runs with a lease and persists model inputs and outputs, tool plans and results, retry counts, and terminal outcomes. Save the tool plan before executing it. Keep provider calls outside SQLite write transactions. F06 adds expired-lease takeover and stale-worker checks.
 
 **Done when** the worker can load each checkpoint phase from a reopened database, continue at the expected step, and skip a completed case.
+
+**Delivered** `work-case` claims a ready run, saves each model or tool step, and can pause after a chosen number of steps. A new worker starts at the saved checkpoint. `inspect-case` shows the phase history. Model retries persist their attempt count and next eligible time. Approval-required outcomes are recorded as referrals until F05 adds reviewer decisions.
 
 ### F05 · Human review and escalation
 
