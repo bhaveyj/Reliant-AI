@@ -101,7 +101,7 @@ python -m reliant_ai refund-ledger --db $db
 
 The first worker saves one step and releases the run. When that step is a model tool selection, the checkpoint is `tool_planned`. A new worker loads the saved call, executes it, and adds its result under the original call ID. Inspection shows checkpoint phases and tool names while provider transcripts stay in SQLite.
 
-Run `python -m pytest tests/test_worker.py` for the same storage and resume checks with scripted responses. The worker supports a controlled pause. Automatic takeover after an abrupt process exit is planned for F06. The `run-case` command still runs the restart-from-intake baseline.
+Run `python -m pytest tests/test_worker.py` for the same storage and resume checks with scripted responses. A controlled pause releases the lease immediately. The `run-case` command runs the restart-from-intake baseline.
 
 ## Try human refund review
 
@@ -123,9 +123,19 @@ python -m reliant_ai refund-ledger --db $db
 
 Approval queues the same run. The worker validates the current order against the approved proposal before recording the simulated refund. Repeat the example with a fresh database and change the decision to `deny` to see the case escalate with an empty ledger. The reviewer command and the approved refund step run without model calls. Run `python -m pytest tests/test_approvals.py` to verify both paths with scripted model replies and no API key.
 
+## Verify crash recovery
+
+```sh
+python -m pytest tests/test_recovery.py -v
+```
+
+The tests kill a worker subprocess immediately before and immediately after the simulated refund transaction commits. They advance a test clock to the original lease expiry and have a replacement worker resume from the saved tool plan. Both scenarios finish with one refund. The after-commit scenario also verifies that the refund ID stays the same. Model replies are scripted, so the crash tests run without an API key.
+
+During a local run, the worker renews its two-minute lease as it saves steps. After an abrupt exit, another `work-case` invocation can take over once the lease expires. `inspect-case` shows the lease version, expiration, recovery count, and checkpoint history. An expired worker cannot update the run or record a refund. The ledger and refund audit event commit together, and the next checkpoint can replay the original receipt from the ledger.
+
 ## Project status
 
-Human refund review and escalation run through the checkpointed worker. The next feature adds crash recovery and automatic lease takeover.
+The checkpointed worker supports human refund review, lease takeover, and refund replay after a process crash. The next feature adds the operator API, traces, and metrics.
 
 - [Feature roadmap and acceptance criteria](docs/implementation-plan.md)
 - [Initial SQLite migration](src/reliant_ai/storage/migrations/001_initial.sql)

@@ -8,7 +8,8 @@ from openai import APIConnectionError, InternalServerError, OpenAI, OpenAIError,
 from openai.types.responses import ResponseInputItemParam, ResponseInputParam
 
 from reliant_ai.domain.cases import CaseIntent
-from reliant_ai.domain.returns import DecisionCode
+from reliant_ai.domain.returns import DecisionCode, refund_reply
+from reliant_ai.storage.checkpoints import Claim
 
 from .tools import TOOLS, TOOL_DESCRIPTIONS, execute_tool
 
@@ -157,8 +158,10 @@ def ask_model(
     return ModelTurn(response.model, items, plan, response.output_text)
 
 
-def run_tool(connection: sqlite3.Connection, run_id: str, plan: ToolPlan, turn: int) -> ToolExchange:
-    output = execute_tool(connection, run_id, plan.name, plan.arguments)
+def run_tool(
+    connection: sqlite3.Connection, run_id: str, plan: ToolPlan, turn: int, *, claim: Claim | None = None
+) -> ToolExchange:
+    output = execute_tool(connection, run_id, plan.name, plan.arguments, claim=claim)
     name = plan.name if plan.name in TOOL_DESCRIPTIONS else "unknown_tool"
     return ToolExchange(turn, name, plan.call_id, output)
 
@@ -202,7 +205,3 @@ def finish_case(intent: str, trace: list[ToolExchange], model_reply: str) -> tup
                 return "order_status", reply
 
     return "needs_review", "This case needs manual review."
-
-
-def refund_reply(order_ref: str, cents: int) -> str:
-    return f"Simulated refund recorded for {order_ref} for ${cents // 100}.{cents % 100:02d}."

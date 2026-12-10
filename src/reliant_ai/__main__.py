@@ -164,9 +164,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     baseline.set_defaults(handler=_run_case)
 
     worker = commands.add_parser(
-        "work-case", parents=[database_options], help="process or resume one queued run",
+        "work-case", parents=[database_options], help="process a ready run or recover an expired lease",
     )
-    worker.add_argument("--run-id", help="defaults to the oldest ready run")
+    worker.add_argument("--run-id", help="defaults to the oldest ready or recoverable run")
     worker.add_argument("--max-steps", type=int, help="pause after saving this many checkpoint steps")
     worker.set_defaults(handler=_work_case)
     inspection = commands.add_parser(

@@ -6,6 +6,7 @@ from typing import Any
 from openai.types.responses import FunctionToolParam
 
 from reliant_ai.domain.returns import RefundResult
+from reliant_ai.storage.checkpoints import Claim
 from reliant_ai.storage.refunds import check_return_policy, lookup_order, request_refund
 
 
@@ -31,7 +32,7 @@ TOOLS: list[FunctionToolParam] = [
 
 
 def execute_tool(
-    connection: sqlite3.Connection, run_id: str, name: str, arguments: str
+    connection: sqlite3.Connection, run_id: str, name: str, arguments: str, *, claim: Claim | None = None
 ) -> dict[str, Any]:
     if name not in TOOL_DESCRIPTIONS:
         return {"error": "unknown_tool"}
@@ -48,7 +49,7 @@ def execute_tool(
     if name == "check_return_policy":
         return asdict(check_return_policy(connection, run_id))
 
-    return refund_tool_output(request_refund(connection, run_id))
+    return refund_tool_output(request_refund(connection, run_id, claim=claim))
 
 
 def refund_tool_output(result: RefundResult) -> dict[str, Any]:

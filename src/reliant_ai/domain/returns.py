@@ -71,3 +71,7 @@ def evaluate_return(order: Order | None, *, policy_version: str, now_ms: int) ->
     if order.total_cents >= APPROVAL_THRESHOLD_CENTS:
         return DecisionCode.APPROVAL_REQUIRED
     return DecisionCode.ELIGIBLE
+
+
+def refund_reply(order_ref: str, cents: int) -> str:
+    return f"Simulated refund recorded for {order_ref} for ${cents // 100}.{cents % 100:02d}."

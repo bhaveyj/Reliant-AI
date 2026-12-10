@@ -13,6 +13,7 @@ from reliant_ai.domain.returns import (
     evaluate_return,
 )
 
+from .checkpoints import Claim, require_live_claim
 from .database import write_transaction
 from .events import append_run_event
 
@@ -85,9 +86,16 @@ def check_return_policy(
 
 
 def request_refund(
-    connection: sqlite3.Connection, run_id: str, *, now_ms: int | None = None, approval_id: str | None = None
+    connection: sqlite3.Connection,
+    run_id: str,
+    *,
+    now_ms: int | None = None,
+    approval_id: str | None = None,
+    claim: Claim | None = None,
 ) -> RefundResult:
     with write_transaction(connection):
+        if claim is not None:
+            require_live_claim(connection, run_id, claim)
         context = _load_context(connection, run_id)
         order = context.order
         if order is None:

@@ -38,8 +38,8 @@ The API and CLI call the same application services. The workflow coordinates mod
 | F03 | Real tool-calling baseline | F02 | Implemented, live smoke pending |
 | F04 | Checkpointed execution | F03 | Complete |
 | F05 | Human review and escalation | F04 | Complete |
-| F06 | Crash recovery and replay | F05 | Next |
-| F07 | Operator API, traces, and metrics | F06 | Planned |
+| F06 | Crash recovery and replay | F05 | Complete |
+| F07 | Operator API, traces, and metrics | F06 | Next |
 | F08 | Evaluation harness and benchmark | F07 | Planned |
 | F09 | Operator dashboard | F07 | Planned |
 | F10 | Portfolio demo and documentation | F08, F09 | Planned |
@@ -95,6 +95,8 @@ Persist a proposal with its fixed order and amount when policy requires review. 
 Reclaim expired leases, increment the lease version on takeover, and check it on every worker write. Enforce persisted retry budgets and add subprocess fault tests. Commit the refund and its audit entry together. Save the terminal checkpoint and status in a subsequent transaction. Reconcile a refund already recorded for a run before reporting terminal failure.
 
 **Done when** stopping the process before the refund transaction commits leaves no refund, and stopping it after commit leaves one. A replacement worker finishes both cases with one refund each, and the stale worker's lease version cannot authorize another write.
+
+**Delivered** `work-case` claims expired leases and logs the takeover with the old and new lease versions. Refund writes and checkpoint updates verify the current lease inside their transactions. Subprocess tests cover both commit boundaries, approved refunds, and competing replacements. Before saving a terminal failure, the worker checks the committed ledger for a receipt.
 
 ### F07 · Operator API, traces, and metrics
 
