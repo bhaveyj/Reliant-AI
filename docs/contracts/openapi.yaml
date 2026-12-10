@@ -1,0 +1,312 @@
+openapi: 3.1.0
+info:
+  title: Reliant AI Operator API
+  version: 0.1.0
+  description: Design contract for the simulated storefront and local operator dashboard.
+servers:
+  - url: http://localhost:8000
+security:
+  - OperatorBearer: []
+paths:
+  /v1/cases:
+    post:
+      operationId: createCase
+      summary: Submit a support ticket and queue its run
+      description: |
+        Creation of the case, run, and first checkpoint is atomic. Keys are scoped to
+        the authenticated operator. The same key and normalized request return the
+        existing case in its current state. Reusing a key with different input returns 409.
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 128, pattern: '^[A-Za-z0-9._-]+$' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CaseInput' }
+            example:
+              customer_ref: customer-101
+              order_ref: order-204
+              intent: refund_request
+              message: The item arrived last week. Please refund it.
+      responses:
+        '201':
+          description: Case and run created
+          headers:
+            Location:
+              description: Relative case URL
+              schema: { type: string, format: uri-reference }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Case' }
+        '200': { $ref: '#/components/responses/CaseOK' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        default: { $ref: '#/components/responses/Error' }
+    get:
+      operationId: listCases
+      summary: List the operator queue newest first
+      description: The cursor is bound to the active status filter, if supplied.
+      parameters:
+        - name: status
+          in: query
+          schema: { $ref: '#/components/schemas/RunStatus' }
+        - name: cursor
+          in: query
+          schema: { type: string, minLength: 1, maxLength: 512 }
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Page ordered by creation time and case ID, both descending
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, next_cursor]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/Case' } }
+                  next_cursor: { type: [string, 'null'] }
+        default: { $ref: '#/components/responses/Error' }
+  /v1/cases/{case_id}:
+    parameters:
+      - $ref: '#/components/parameters/CaseId'
+    get:
+      operationId: getCase
+      summary: Read the case and its current run, approval and refund
+      responses:
+        '200': { $ref: '#/components/responses/CaseOK' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        default: { $ref: '#/components/responses/Error' }
+  /v1/cases/{case_id}/approvals/{approval_id}/decision:
+    parameters:
+      - $ref: '#/components/parameters/CaseId'
+      - name: approval_id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      operationId: decideApproval
+      summary: Approve or deny the stored refund proposal
+      description: |
+        The authenticated operator supplies the decision. The proposal fixes the order
+        and amount. Approval queues the original run. Denial escalates it. Repeating
+        the same decision and normalized note as the original reviewer returns the
+        current case. A different reviewer or payload after a decision returns 409.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DecisionInput' }
+      responses:
+        '200': { $ref: '#/components/responses/CaseOK' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        default: { $ref: '#/components/responses/Error' }
+  /v1/cases/{case_id}/trace:
+    parameters:
+      - $ref: '#/components/parameters/CaseId'
+    get:
+      operationId: getCaseTrace
+      summary: Read redacted execution and audit events
+      parameters:
+        - name: after
+          in: query
+          description: Return events with a sequence strictly greater than this value.
+          schema: { type: integer, minimum: 0, default: 0 }
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Events ordered by ascending run-local sequence
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, next_after]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/TraceEvent' } }
+                  next_after:
+                    type: [integer, 'null']
+                    description: Last sequence when more events are currently available, otherwise null.
+        '404': { $ref: '#/components/responses/NotFound' }
+        default: { $ref: '#/components/responses/Error' }
+  /v1/metrics:
+    get:
+      operationId: getMetrics
+      summary: Summarize observed workflow outcomes and duration
+      parameters:
+        - name: since
+          in: query
+          description: Inclusive case-creation timestamp. Defaults to seven days before the request.
+          schema: { type: string, format: date-time }
+      responses:
+        '200':
+          description: Counts and end-to-end duration for the selected case cohort
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Metrics' }
+        default: { $ref: '#/components/responses/Error' }
+components:
+  securitySchemes:
+    OperatorBearer:
+      type: http
+      scheme: bearer
+      description: Configured demo credential mapped by the server to an operator ID.
+  parameters:
+    CaseId:
+      name: case_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    Limit:
+      name: limit
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 100, default: 25 }
+  responses:
+    CaseOK:
+      description: Current case state
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Case' }
+    NotFound:
+      description: Case or related resource missing
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Conflict:
+      description: Idempotency key or decision conflicts with stored state
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Error:
+      description: 401 invalid operator credentials, 422 invalid input, 503 temporary storage unavailability, or 500 unexpected error
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+  schemas:
+    Reference:
+      type: string
+      minLength: 1
+      maxLength: 64
+      pattern: '^[A-Za-z0-9._-]+$'
+    Intent:
+      type: string
+      enum: [order_inquiry, refund_request]
+    RunStatus:
+      type: string
+      enum: [queued, running, awaiting_approval, completed, escalated, failed]
+    DecisionInput:
+      type: object
+      additionalProperties: false
+      required: [decision]
+      properties:
+        decision: { type: string, enum: [approve, deny] }
+        note: { type: [string, 'null'], maxLength: 1000 }
+    CaseInput:
+      type: object
+      additionalProperties: false
+      required: [customer_ref, intent, message]
+      properties:
+        customer_ref: { $ref: '#/components/schemas/Reference' }
+        order_ref:
+          anyOf:
+            - { $ref: '#/components/schemas/Reference' }
+            - { type: 'null' }
+        intent: { $ref: '#/components/schemas/Intent' }
+        message: { type: string, minLength: 1, maxLength: 4000, pattern: '\S' }
+    Case:
+      type: object
+      required: [id, run_id, customer_ref, order_ref, intent, message, status, outcome, resolution_code, reply, approval, refund, recoveries, created_at, updated_at, finished_at]
+      properties:
+        id: { type: string, format: uuid }
+        run_id: { type: string, format: uuid }
+        customer_ref: { $ref: '#/components/schemas/Reference' }
+        order_ref:
+          anyOf:
+            - { $ref: '#/components/schemas/Reference' }
+            - { type: 'null' }
+        intent: { $ref: '#/components/schemas/Intent' }
+        message: { type: string }
+        status: { $ref: '#/components/schemas/RunStatus' }
+        outcome:
+          type: [string, 'null']
+          enum: [order_status, refunded, referred, system_error, null]
+        resolution_code: { type: [string, 'null'] }
+        reply: { type: [string, 'null'] }
+        approval:
+          anyOf:
+            - { $ref: '#/components/schemas/Approval' }
+            - { type: 'null' }
+        refund:
+          anyOf:
+            - { $ref: '#/components/schemas/Refund' }
+            - { type: 'null' }
+        recoveries: { type: integer, minimum: 0 }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        finished_at: { type: [string, 'null'], format: date-time }
+    Approval:
+      type: object
+      required: [id, order_ref, amount_cents, status, decided_at, decided_by, decision_note]
+      properties:
+        id: { type: string, format: uuid }
+        order_ref: { $ref: '#/components/schemas/Reference' }
+        amount_cents: { type: integer, minimum: 1 }
+        status: { type: string, enum: [pending, approved, denied] }
+        decided_at: { type: [string, 'null'], format: date-time }
+        decided_by: { type: [string, 'null'] }
+        decision_note: { type: [string, 'null'] }
+    Refund:
+      type: object
+      required: [id, order_ref, amount_cents, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        order_ref: { $ref: '#/components/schemas/Reference' }
+        amount_cents: { type: integer, minimum: 1 }
+        created_at: { type: string, format: date-time }
+    TraceEvent:
+      type: object
+      required: [sequence, kind, actor_type, actor_id, occurred_at, details]
+      properties:
+        sequence: { type: integer, minimum: 1 }
+        kind: { type: string }
+        actor_type: { type: string, enum: [operator, worker, system] }
+        actor_id: { type: [string, 'null'] }
+        occurred_at: { type: string, format: date-time }
+        details:
+          type: object
+          additionalProperties: true
+          description: Sanitized event metadata such as tool name, error code, or elapsed milliseconds.
+    Metrics:
+      type: object
+      required: [since, generated_at, case_count, status_counts, recovered_runs, p95_elapsed_ms]
+      properties:
+        since: { type: string, format: date-time }
+        generated_at: { type: string, format: date-time }
+        case_count: { type: integer, minimum: 0 }
+        status_counts:
+          type: object
+          additionalProperties: false
+          required: [queued, running, awaiting_approval, completed, escalated, failed]
+          properties:
+            queued: { type: integer, minimum: 0 }
+            running: { type: integer, minimum: 0 }
+            awaiting_approval: { type: integer, minimum: 0 }
+            completed: { type: integer, minimum: 0 }
+            escalated: { type: integer, minimum: 0 }
+            failed: { type: integer, minimum: 0 }
+        recovered_runs:
+          type: integer
+          minimum: 0
+          description: Number of cohort runs with at least one successful lease takeover.
+        p95_elapsed_ms:
+          type: [integer, 'null']
+          minimum: 0
+          description: Nearest-rank p95 of terminal runs from case creation to finish, including approval wait. Null if none finished.
+    Error:
+      type: object
+      required: [code, message, request_id]
+      properties:
+        code: { type: string, description: Stable machine-readable error code. }
+        message: { type: string }
+        request_id: { type: string, format: uuid }

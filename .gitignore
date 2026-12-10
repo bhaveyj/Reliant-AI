@@ -1,0 +1,21 @@
+# Python environment and build artifacts
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.egg-info/
+build/
+dist/
+
+# Local credentials and runtime data
+.env
+.env.*
+!.env.example
+/data/
+*.sqlite3
+*.sqlite3-shm
+*.sqlite3-wal
+
+# Frontend build artifacts
+node_modules/
+/web/dist/
