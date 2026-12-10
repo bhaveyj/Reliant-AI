@@ -59,9 +59,32 @@ python -m reliant_ai refund-ledger
 
 The $65.00 order is eligible. Both refund requests return the same refund ID, and `created` is true on the first call. The $120.00 order requires approval, so the ledger contains one entry. These CLI commands operate on synthetic orders and a local SQLite ledger.
 
+## Try OpenAI tool calling
+
+Install the project with the setup commands above and set `OPENAI_API_KEY` locally for live requests. New cases default to `gpt-6-luna`. Use `--model-id` at intake to select a different Responses API model with function calling. [OpenAI developer quickstart](https://developers.openai.com/api/docs/quickstart) · [GPT-6 Luna model](https://developers.openai.com/api/docs/models/gpt-6-luna)
+
+Run the two scenarios in PowerShell with a new synthetic database.
+
+```powershell
+$db = "data/f03-demo.sqlite3"
+python -m reliant_ai init-db --db $db
+python -m reliant_ai seed-demo --db $db
+
+$inquiry = python -m reliant_ai submit-case --db $db --idempotency-key agent-inquiry --customer-ref customer-101 --order-ref order-207 --intent order_inquiry --message "Has my order shipped?" | ConvertFrom-Json
+python -m reliant_ai run-case --db $db --run-id $inquiry.run_id
+
+$refund = python -m reliant_ai submit-case --db $db --idempotency-key agent-refund --customer-ref customer-101 --order-ref order-205 --intent refund_request --message "Please refund this order." | ConvertFrom-Json
+python -m reliant_ai run-case --db $db --run-id $refund.run_id
+python -m reliant_ai refund-ledger --db $db
+```
+
+`run-case` prints the configured model, model returned by the API, prompt version, and a trace with each function name, call ID, and tool result. The agent uses case-scoped tools and reports refund success from the committed SQLite record. The baseline starts from the saved case each time. Retrying after a refund commit reuses the original ledger row when the model calls the refund tool again.
+
+Run `python -m pytest tests/test_agent.py` to exercise the SDK integration with scripted API responses. These tests use the real tool functions and SQLite ledger without credentials. Live API smoke verification is pending. [OpenAI function calling guide](https://developers.openai.com/api/docs/guides/function-calling)
+
 ## Project status
 
-Local setup, SQLite storage, case intake, and the order and refund tools are complete. The next feature connects the single-agent loop to the OpenAI Responses API.
+The single-agent baseline is implemented and verified with scripted Responses API replies. The next feature adds persistent workflow checkpoints.
 
 - [Feature roadmap and acceptance criteria](docs/implementation-plan.md)
 - [Initial SQLite migration](src/reliant_ai/storage/migrations/001_initial.sql)

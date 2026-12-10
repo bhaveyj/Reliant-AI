@@ -7,6 +7,7 @@ from pathlib import Path
 import sqlite3
 import sys
 
+from .agent.baseline import DEFAULT_MODEL_ID, DEFAULT_PROMPT_VERSION, AgentError, openai_client, run_case
 from .domain.cases import CaseInput, CaseIntent, RunVersions
 from .domain.returns import DEFAULT_POLICY_VERSION
 from .storage.database import UnsupportedSchemaError, connect_database, initialize_database
@@ -70,6 +71,13 @@ def _refund_ledger(args: Namespace) -> int:
     return 0
 
 
+def _run_case(args: Namespace) -> int:
+    with openai_client() as client, connect_database(args.db) as connection:
+        result = run_case(connection, args.run_id, client)
+    print(json.dumps(asdict(result), indent=2))
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = ArgumentParser(prog="python -m reliant_ai")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -94,8 +102,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     intake.add_argument("--order-ref")
     intake.add_argument("--intent", choices=list(CaseIntent), required=True)
     intake.add_argument("--message", required=True)
-    intake.add_argument("--model-id", default="fixture-v1")
-    intake.add_argument("--prompt-version", default="support-v1")
+    intake.add_argument("--model-id", default=DEFAULT_MODEL_ID)
+    intake.add_argument("--prompt-version", default=DEFAULT_PROMPT_VERSION)
     intake.add_argument("--policy-version", default=DEFAULT_POLICY_VERSION)
     intake.set_defaults(handler=_submit_case)
 
@@ -110,6 +118,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     commands.add_parser(
         "refund-ledger", parents=[database_options], help="list simulated refunds",
     ).set_defaults(handler=_refund_ledger)
+    baseline = commands.add_parser(
+        "run-case", parents=[database_options], help="run the OpenAI tool-calling baseline",
+    )
+    baseline.add_argument("--run-id", required=True)
+    baseline.set_defaults(handler=_run_case)
 
     args = parser.parse_args(argv)
     try:
@@ -117,7 +130,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     except ValueError as error:
         print(str(error), file=sys.stderr)
         return 2
-    except (OSError, sqlite3.Error, UnsupportedSchemaError) as error:
+    except (AgentError, OSError, sqlite3.Error, UnsupportedSchemaError) as error:
         print(str(error), file=sys.stderr)
         return 1
 

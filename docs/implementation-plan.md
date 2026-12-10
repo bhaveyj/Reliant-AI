@@ -35,8 +35,8 @@ The API and CLI call the same application services. The workflow coordinates mod
 | F00 | Local setup | | Complete |
 | F01 | SQLite storage and case intake | F00 | Complete |
 | F02 | Order, policy, and refund tools | F01 | Complete |
-| F03 | Real tool-calling baseline | F02 | Next |
-| F04 | Checkpointed execution | F03 | Planned |
+| F03 | Real tool-calling baseline | F02 | Implemented, live smoke pending |
+| F04 | Checkpointed execution | F03 | Next |
 | F05 | Human review and escalation | F04 | Planned |
 | F06 | Crash recovery and replay | F05 | Planned |
 | F07 | Operator API, traces, and metrics | F06 | Planned |
@@ -71,6 +71,8 @@ Bind tool calls to the customer and order recorded on the case. The policy uses 
 Add an OpenAI Responses API adapter and a bounded single-agent loop. Validate tool names and arguments, attach tool results by call ID, and record provider and prompt versions. Use scenario fixtures and a scripted provider for automated tests. Keep the baseline able to restart from intake for F08.
 
 **Done when** one live order inquiry and one eligible simulated refund each exercise actual provider tool calling. Scripted tests also reject invalid arguments and stop at the tool-call limit.
+
+**Delivered** `run-case` uses the OpenAI SDK, sends each tool result with its call ID, and emits a trace. The scripted SDK tests cover an order inquiry, a simulated refund, and a restart after a provider failure. A live key is needed to verify the two hosted smoke cases.
 
 ### F04 · Checkpointed execution
 
