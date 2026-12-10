@@ -2,14 +2,18 @@ from argparse import ArgumentParser, Namespace
 from collections.abc import Sequence
 from contextlib import closing
 from dataclasses import asdict
+from getpass import getpass
 import json
+import os
 from pathlib import Path
 import sqlite3
 import sys
 
 from .agent.baseline import DEFAULT_MODEL_ID, DEFAULT_PROMPT_VERSION, AgentError, openai_client, run_case
+from .domain.approvals import ReviewDecision, authenticate_reviewer
 from .domain.cases import CaseInput, CaseIntent, RunVersions
 from .domain.returns import DEFAULT_POLICY_VERSION
+from .storage.approvals import record_decision
 from .storage.checkpoints import WorkflowError
 from .storage.database import UnsupportedSchemaError, connect_database, initialize_database
 from .storage.demo import seed_demo_orders
@@ -94,6 +98,25 @@ def _inspect_case(args: Namespace) -> int:
     return 0
 
 
+def _decide_approval(args: Namespace) -> int:
+    reviewer_id = os.environ.get("RELIANT_REVIEWER_ID", "")
+    expected_token = os.environ.get("RELIANT_REVIEWER_TOKEN", "")
+    if not reviewer_id.strip() or not expected_token.strip():
+        raise ValueError("Configure RELIANT_REVIEWER_ID and RELIANT_REVIEWER_TOKEN before recording a decision.")
+    if args.token_stdin:
+        supplied_token = sys.stdin.readline().rstrip("\r\n")
+    else:
+        supplied_token = getpass("Reviewer token: ")
+    reviewer = authenticate_reviewer(reviewer_id, expected_token, supplied_token)
+    with connect_database(args.db) as connection:
+        result = record_decision(
+            connection, case_id=args.case_id, approval_id=args.approval_id, reviewer=reviewer,
+            decision=ReviewDecision(args.decision), note=args.note,
+        )
+    print(json.dumps(asdict(result), indent=2))
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = ArgumentParser(prog="python -m reliant_ai")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -151,6 +174,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     inspection.add_argument("--run-id", required=True)
     inspection.set_defaults(handler=_inspect_case)
+
+    approval = commands.add_parser(
+        "decide-approval", parents=[database_options], help="record a human refund decision",
+    )
+    approval.add_argument("--case-id", required=True)
+    approval.add_argument("--approval-id", required=True)
+    approval.add_argument("--decision", choices=list(ReviewDecision), required=True)
+    approval.add_argument("--note")
+    approval.add_argument("--token-stdin", action="store_true", help="read the reviewer token from stdin")
+    approval.set_defaults(handler=_decide_approval)
 
     args = parser.parse_args(argv)
     try:

@@ -11,6 +11,8 @@ DEFAULT_POLICY_VERSION = "returns-v1"
 class DecisionCode(StrEnum):
     ELIGIBLE = "eligible"
     APPROVAL_REQUIRED = "approval_required"
+    APPROVAL_DENIED = "approval_denied"
+    APPROVAL_MISMATCH = "approval_mismatch"
     ORDER_UNAVAILABLE = "order_unavailable"
     NOT_DELIVERED = "not_delivered"
     NOT_RETURNABLE = "not_returnable"
@@ -45,6 +47,7 @@ class RefundRecord:
     run_id: str
     amount_cents: int
     created_at_ms: int
+    approval_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

@@ -37,8 +37,8 @@ The API and CLI call the same application services. The workflow coordinates mod
 | F02 | Order, policy, and refund tools | F01 | Complete |
 | F03 | Real tool-calling baseline | F02 | Implemented, live smoke pending |
 | F04 | Checkpointed execution | F03 | Complete |
-| F05 | Human review and escalation | F04 | Next |
-| F06 | Crash recovery and replay | F05 | Planned |
+| F05 | Human review and escalation | F04 | Complete |
+| F06 | Crash recovery and replay | F05 | Next |
 | F07 | Operator API, traces, and metrics | F06 | Planned |
 | F08 | Evaluation harness and benchmark | F07 | Planned |
 | F09 | Operator dashboard | F07 | Planned |
@@ -87,6 +87,8 @@ Add a worker that claims queued runs with a lease and persists model inputs and 
 Persist a proposal with its fixed order and amount when policy requires review. Record authenticated operator decisions and their audit entries. An approval requeues the same run and triggers a policy check when the tool executes. A denial routes the case to a human. Route missing information, unclear requests, and policy exceptions to escalation.
 
 **Done when** repeated identical decisions return the stored state, conflicting decisions fail, a proposal for another case cannot be approved, and the refund ledger remains empty until a valid decision allows the action.
+
+**Delivered** Eligible refunds requiring review save a fixed proposal and an `approval_pending` checkpoint. `decide-approval` records the authenticated local reviewer decision. Approval resumes the original run and links the simulated refund to its proposal after policy revalidation. Denial records an escalated outcome and audit event. `inspect-case` includes the review decision.
 
 ### F06 · Crash recovery and replay
 

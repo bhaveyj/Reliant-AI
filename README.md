@@ -103,9 +103,29 @@ The first worker saves one step and releases the run. When that step is a model 
 
 Run `python -m pytest tests/test_worker.py` for the same storage and resume checks with scripted responses. The worker supports a controlled pause. Automatic takeover after an abrupt process exit is planned for F06. The `run-case` command still runs the restart-from-intake baseline.
 
+## Try human refund review
+
+A simulated refund of $100.00 or more waits for a reviewer. To run the example with a live model, set `OPENAI_API_KEY`. Configure `RELIANT_REVIEWER_ID` and a locally chosen `RELIANT_REVIEWER_TOKEN` in the same environment. The decision command prompts for the token without echoing it.
+
+```powershell
+$db = "data/f05-review.sqlite3"
+python -m reliant_ai init-db --db $db
+python -m reliant_ai seed-demo --db $db
+$case = python -m reliant_ai submit-case --db $db --idempotency-key review-demo --customer-ref customer-101 --order-ref order-204 --intent refund_request --message "Please refund my order." | ConvertFrom-Json
+
+$waiting = python -m reliant_ai work-case --db $db --run-id $case.run_id | ConvertFrom-Json
+python -m reliant_ai refund-ledger --db $db
+python -m reliant_ai decide-approval --db $db --case-id $case.case_id --approval-id $waiting.progress.approval.id --decision approve
+python -m reliant_ai work-case --db $db --run-id $case.run_id
+python -m reliant_ai inspect-case --db $db --run-id $case.run_id
+python -m reliant_ai refund-ledger --db $db
+```
+
+Approval queues the same run. The worker validates the current order against the approved proposal before recording the simulated refund. Repeat the example with a fresh database and change the decision to `deny` to see the case escalate with an empty ledger. The reviewer command and the approved refund step run without model calls. Run `python -m pytest tests/test_approvals.py` to verify both paths with scripted model replies and no API key.
+
 ## Project status
 
-The single-agent baseline and checkpointed worker are verified with scripted Responses API replies. The next feature adds human review and escalation.
+Human refund review and escalation run through the checkpointed worker. The next feature adds crash recovery and automatic lease takeover.
 
 - [Feature roadmap and acceptance criteria](docs/implementation-plan.md)
 - [Initial SQLite migration](src/reliant_ai/storage/migrations/001_initial.sql)

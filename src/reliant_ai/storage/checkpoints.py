@@ -5,6 +5,8 @@ from time import time_ns
 from typing import Any
 from uuid import uuid4
 
+from reliant_ai.domain.approvals import ApprovalProposal
+
 from .database import write_transaction
 from .events import append_run_event
 
@@ -89,22 +91,39 @@ def save_step(
     details: dict[str, Any],
     resolution: Resolution | None = None,
     retry_at_ms: int | None = None,
+    proposal: ApprovalProposal | None = None,
 ) -> None:
     with write_transaction(connection):
         now = current_time_ms()
         if resolution is not None:
             status = resolution.status
+        elif proposal is not None:
+            status = "awaiting_approval"
         else:
             status = "queued" if retry_at_ms is not None else "running"
         _update_owned_run(connection, claim, status, now, retry_at_ms, resolution)
-        connection.execute(
-            """
-            INSERT INTO checkpoints (run_id, sequence, phase, snapshot_json, created_at_ms)
-            VALUES (?, ?, ?, ?, ?)
-            """,
-            (claim.run_id, checkpoint.sequence, checkpoint.phase, json.dumps(checkpoint.snapshot), now),
-        )
+        if proposal is not None:
+            connection.execute(
+                """
+                INSERT INTO approvals (id, run_id, order_ref, amount_cents, status, requested_at_ms)
+                VALUES (?, ?, ?, ?, 'pending', ?)
+                """,
+                (proposal.id, claim.run_id, proposal.order_ref, proposal.amount_cents, now),
+            )
+        insert_checkpoint(connection, claim.run_id, checkpoint, now)
         _record_worker_event(connection, claim, checkpoint, kind, details, now)
+
+
+def insert_checkpoint(
+    connection: sqlite3.Connection, run_id: str, checkpoint: Checkpoint, now: int
+) -> None:
+    connection.execute(
+        """
+        INSERT INTO checkpoints (run_id, sequence, phase, snapshot_json, created_at_ms)
+        VALUES (?, ?, ?, ?, ?)
+        """,
+        (run_id, checkpoint.sequence, checkpoint.phase, json.dumps(checkpoint.snapshot), now),
+    )
 
 
 def pause_run(connection: sqlite3.Connection, claim: Claim, checkpoint: Checkpoint) -> None:

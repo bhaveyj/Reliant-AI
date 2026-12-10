@@ -3,6 +3,7 @@ from dataclasses import asdict, dataclass, field
 import json
 import sqlite3
 from typing import Any
+from uuid import uuid4
 
 from openai import OpenAI
 from openai.types.responses import ResponseInputParam
@@ -17,9 +18,13 @@ from reliant_ai.agent.baseline import (
     finish_case,
     get_agent_case,
     openai_client,
+    refund_reply,
     run_tool,
 )
-from reliant_ai.agent.tools import TOOL_DESCRIPTIONS
+from reliant_ai.agent.tools import TOOL_DESCRIPTIONS, refund_tool_output
+from reliant_ai.domain.approvals import ApprovalProposal, ApprovalReview
+from reliant_ai.domain.cases import CaseIntent
+from reliant_ai.domain.returns import DecisionCode
 from reliant_ai.storage.checkpoints import (
     Checkpoint,
     Resolution,
@@ -29,6 +34,7 @@ from reliant_ai.storage.checkpoints import (
     pause_run,
     save_step,
 )
+from reliant_ai.storage.refunds import request_refund
 
 
 MAX_MODEL_ATTEMPTS = 3
@@ -42,6 +48,7 @@ class _Snapshot:
     trace: list[ToolExchange] = field(default_factory=list)
     planned_tool: ToolPlan | None = None
     served_model: str | None = None
+    approval_id: str | None = None
     version: int = 1
 
     @classmethod
@@ -56,6 +63,7 @@ class _Snapshot:
             trace=[ToolExchange(**item) for item in raw.get("trace", [])],
             planned_tool=ToolPlan(**plan) if plan else None,
             served_model=raw.get("served_model"),
+            approval_id=raw.get("approval_id"),
         )
 
 
@@ -66,6 +74,7 @@ class _Advance:
     details: dict[str, Any] = field(default_factory=dict)
     resolution: Resolution | None = None
     retry_at_ms: int | None = None
+    proposal: ApprovalProposal | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -87,6 +96,7 @@ class RunProgress:
     served_model: str | None
     available_at_ms: int
     checkpoints: list[CheckpointSummary]
+    approval: ApprovalReview | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -123,7 +133,7 @@ def work_once(
                         client = resources.enter_context(openai_client())
                     advance = _advance_model(client, case, snapshot)
                 elif checkpoint.phase == "tool_planned":
-                    advance = _advance_tool(connection, claim.run_id, snapshot)
+                    advance = _advance_tool(connection, claim.run_id, snapshot, case.intent)
                 else:
                     raise WorkflowError(f"Cannot execute checkpoint phase {checkpoint.phase!r}.")
 
@@ -131,11 +141,11 @@ def work_once(
                 save_step(
                     connection, claim, next_checkpoint,
                     kind=advance.event, details=advance.details, resolution=advance.resolution,
-                    retry_at_ms=advance.retry_at_ms,
+                    retry_at_ms=advance.retry_at_ms, proposal=advance.proposal,
                 )
                 checkpoint = next_checkpoint
                 steps += 1
-                if advance.resolution is not None or advance.retry_at_ms is not None:
+                if advance.resolution or advance.retry_at_ms is not None or advance.proposal:
                     break
             else:
                 pause_run(connection, claim, checkpoint)
@@ -174,9 +184,13 @@ def _advance_model(client: OpenAI, case: AgentCase, snapshot: _Snapshot) -> _Adv
     outcome, reply = finish_case(case.intent, snapshot.trace, turn.reply)
     if outcome in ("order_status", "refunded"):
         resolution = Resolution("completed", outcome, outcome, reply)
-    else:
-        resolution = Resolution("escalated", "referred", outcome, reply)
-    return _Advance("done", "run.finished", {"outcome": resolution.outcome}, resolution)
+        return _Advance("done", "run.finished", {"outcome": outcome}, resolution)
+    if outcome == DecisionCode.APPROVAL_REQUIRED:
+        for exchange in reversed(snapshot.trace):
+            decision = exchange.output.get("decision", exchange.output)
+            if decision.get("code") == DecisionCode.APPROVAL_REQUIRED:
+                return _request_approval(snapshot, decision)
+    return _escalation(_referral_reason(snapshot, outcome), reply)
 
 
 def _failed_model(case: AgentCase, snapshot: _Snapshot, reason: str) -> _Advance:
@@ -188,23 +202,80 @@ def _failed_model(case: AgentCase, snapshot: _Snapshot, reason: str) -> _Advance
     return _Advance("done", "run.finished", {"outcome": resolution.outcome, "reason": reason}, resolution)
 
 
-def _advance_tool(connection: sqlite3.Connection, run_id: str, snapshot: _Snapshot) -> _Advance:
+def _advance_tool(
+    connection: sqlite3.Connection, run_id: str, snapshot: _Snapshot, intent: str
+) -> _Advance:
+    if snapshot.approval_id is not None:
+        return _apply_approved_refund(connection, run_id, snapshot)
+
     plan = snapshot.planned_tool
     if plan is None:
         raise WorkflowError("The tool checkpoint has no planned call.")
     exchange = run_tool(connection, run_id, plan, len(snapshot.trace) + 1)
+    decision = exchange.output.get("decision", exchange.output)
+    if intent == CaseIntent.REFUND_REQUEST and decision.get("code") == DecisionCode.APPROVAL_REQUIRED:
+        if plan.name == "check_return_policy":
+            _remember_tool(snapshot, exchange)
+        # A pending refund function receives its result after the reviewer authorizes it.
+        return _request_approval(snapshot, decision)
+
+    _remember_tool(snapshot, exchange)
+    return _Advance("need_model", "tool.completed", {"tool": exchange.name, "call_id": exchange.call_id})
+
+
+def _remember_tool(snapshot: _Snapshot, exchange: ToolExchange) -> None:
     snapshot.trace.append(exchange)
     snapshot.items.append(exchange.as_input())
     snapshot.planned_tool = None
-    return _Advance("need_model", "tool.completed", {"tool": exchange.name, "call_id": exchange.call_id})
+
+
+def _request_approval(snapshot: _Snapshot, decision: dict[str, Any]) -> _Advance:
+    proposal = ApprovalProposal(str(uuid4()), decision["order_ref"], decision["amount_cents"])
+    snapshot.approval_id = proposal.id
+    return _Advance(
+        "approval_pending", "approval.requested",
+        {"approval_id": proposal.id, "order_ref": proposal.order_ref, "amount_cents": proposal.amount_cents},
+        proposal=proposal,
+    )
+
+
+def _apply_approved_refund(connection: sqlite3.Connection, run_id: str, snapshot: _Snapshot) -> _Advance:
+    result = request_refund(connection, run_id, approval_id=snapshot.approval_id)
+    plan = snapshot.planned_tool
+    if plan:
+        exchange = ToolExchange(len(snapshot.trace) + 1, plan.name, plan.call_id, refund_tool_output(result))
+        _remember_tool(snapshot, exchange)
+    if result.refund is None:
+        return _escalation(result.decision.code, "The approved refund could not be completed. Support will review the case.")
+
+    resolution = Resolution(
+        "completed", "refunded", "refunded", refund_reply(result.refund.order_ref, result.refund.amount_cents),
+    )
+    return _Advance("done", "run.finished", {"outcome": "refunded", "approval_id": snapshot.approval_id}, resolution)
+
+
+def _referral_reason(snapshot: _Snapshot, fallback: str) -> str:
+    for exchange in reversed(snapshot.trace):
+        decision = exchange.output.get("decision", exchange.output)
+        code = decision.get("code")
+        if isinstance(code, str) and code in DecisionCode and code != DecisionCode.ELIGIBLE:
+            return code
+    return fallback
+
+
+def _escalation(reason: str, reply: str) -> _Advance:
+    resolution = Resolution("escalated", "referred", reason, reply)
+    return _Advance("done", "case.escalated", {"reason": reason}, resolution)
 
 
 def inspect_run(connection: sqlite3.Connection, run_id: str) -> RunProgress:
     rows = connection.execute(
         """
         SELECT r.status, r.outcome, r.resolution_code, r.reply, r.available_at_ms,
-               c.sequence, c.phase, c.snapshot_json
+               c.sequence, c.phase, c.snapshot_json, a.id AS approval_id, a.status AS approval_status,
+               a.order_ref, a.amount_cents, a.requested_at_ms, a.decided_at_ms, a.decided_by, a.decision_note
         FROM runs AS r LEFT JOIN checkpoints AS c ON c.run_id = r.id
+        LEFT JOIN approvals AS a ON a.run_id = r.id
         WHERE r.id = ? ORDER BY c.sequence
         """,
         (run_id,),
@@ -219,13 +290,21 @@ def inspect_run(connection: sqlite3.Connection, run_id: str) -> RunProgress:
         snapshot = json.loads(row["snapshot_json"])
         plan = snapshot.get("planned_tool")
         name = plan["name"] if plan else None
+        if name is None and snapshot.get("approval_id") and row["phase"] in ("approval_pending", "tool_planned"):
+            name = "request_refund"
         if name is not None and name not in TOOL_DESCRIPTIONS:
             name = "unknown_tool"
         summaries.append(CheckpointSummary(
             row["sequence"], row["phase"], name, len(snapshot.get("trace", [])), snapshot["retry_attempts"],
         ))
     first = rows[0]
+    approval = None
+    if first["approval_id"] is not None:
+        approval = ApprovalReview(
+            first["approval_id"], first["order_ref"], first["amount_cents"], first["approval_status"],
+            first["requested_at_ms"], first["decided_at_ms"], first["decided_by"], first["decision_note"],
+        )
     return RunProgress(
         run_id, first["status"], first["outcome"], first["resolution_code"], first["reply"],
-        snapshot.get("served_model"), first["available_at_ms"], summaries,
+        snapshot.get("served_model"), first["available_at_ms"], summaries, approval,
     )

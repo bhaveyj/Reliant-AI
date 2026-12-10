@@ -169,15 +169,15 @@ def test_checkpoint_insert_failure_preserves_last_good_step(database_path):
         assert connection.execute("SELECT count(*) FROM run_events WHERE kind = 'tool.planned'").fetchone()[0] == 0
 
 
-def test_approval_required_refund_records_a_referral(database_path):
+def test_approval_required_refund_waits_for_a_reviewer(database_path):
     with connect_database(database_path) as connection:
         run_id = case_run(connection, "order-204", "refund_request")
         with scripted_openai(refund_flow()) as (client, _):
             result = worker.work_once(connection, run_id=run_id, client=client)
-        assert result.progress.status == "escalated"
-        assert result.progress.outcome == "referred"
-        assert result.progress.resolution_code == "approval_required"
-        assert_checkpoint(result.progress, 8, "done")
+        assert result.progress.status == "awaiting_approval"
+        assert result.progress.outcome is None
+        assert result.progress.approval.status == "pending"
+        assert_checkpoint(result.progress, 5, "approval_pending")
         assert list_refunds(connection) == []
 
 

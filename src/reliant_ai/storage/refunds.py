@@ -62,7 +62,7 @@ def _load_context(connection: sqlite3.Connection, run_id: str) -> _RunContext:
 def _order_refund(connection: sqlite3.Connection, order_ref: str) -> RefundRecord | None:
     row = connection.execute(
         """
-        SELECT id, operation_key, order_ref, run_id, amount_cents, created_at_ms
+        SELECT id, operation_key, order_ref, run_id, amount_cents, created_at_ms, approval_id
         FROM refunds WHERE order_ref = ?
         """,
         (order_ref,),
@@ -85,7 +85,7 @@ def check_return_policy(
 
 
 def request_refund(
-    connection: sqlite3.Connection, run_id: str, *, now_ms: int | None = None
+    connection: sqlite3.Connection, run_id: str, *, now_ms: int | None = None, approval_id: str | None = None
 ) -> RefundResult:
     with write_transaction(connection):
         context = _load_context(connection, run_id)
@@ -108,8 +108,25 @@ def request_refund(
                 )
             return RefundResult(context.decision(DecisionCode.ALREADY_REFUNDED))
 
+        approval = connection.execute(
+            "SELECT id, order_ref, amount_cents, status FROM approvals WHERE run_id = ?", (run_id,),
+        ).fetchone()
+        if approval is not None and approval["status"] == "denied":
+            return RefundResult(context.decision(DecisionCode.APPROVAL_DENIED))
+        if approval_id is not None:
+            if approval is None or (approval["id"], approval["order_ref"], approval["amount_cents"]) != (
+                approval_id, order.order_ref, order.total_cents,
+            ):
+                return RefundResult(context.decision(DecisionCode.APPROVAL_MISMATCH))
+            if approval["status"] != "approved":
+                return RefundResult(context.decision(DecisionCode.APPROVAL_REQUIRED))
+
         timestamp = time_ns() // 1_000_000 if now_ms is None else now_ms
         decision = context.decision(evaluate_return(order, policy_version=context.policy_version, now_ms=timestamp))
+        if decision.code == DecisionCode.APPROVAL_REQUIRED and approval_id is not None:
+            decision = context.decision(DecisionCode.ELIGIBLE)
+        if decision.code == DecisionCode.ELIGIBLE and approval is not None and approval_id is None:
+            decision = context.decision(DecisionCode.APPROVAL_REQUIRED)
         if decision.code != DecisionCode.ELIGIBLE:
             return RefundResult(decision)
 
@@ -120,6 +137,7 @@ def request_refund(
             run_id=run_id,
             amount_cents=order.total_cents,
             created_at_ms=timestamp,
+            approval_id=approval_id,
         )
         _record_refund(connection, refund)
         return RefundResult(decision, refund=refund, created=True)
@@ -128,20 +146,23 @@ def request_refund(
 def _record_refund(connection: sqlite3.Connection, refund: RefundRecord) -> None:
     connection.execute(
         """
-        INSERT INTO refunds (id, operation_key, order_ref, run_id, amount_cents, created_at_ms)
-        VALUES (?, ?, ?, ?, ?, ?)
+        INSERT INTO refunds (id, operation_key, order_ref, run_id, amount_cents, created_at_ms, approval_id)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
         """,
         (
             refund.id, refund.operation_key, refund.order_ref, refund.run_id,
-            refund.amount_cents, refund.created_at_ms,
+            refund.amount_cents, refund.created_at_ms, refund.approval_id,
         ),
     )
+    details = {"refund_id": refund.id, "order_ref": refund.order_ref, "amount_cents": refund.amount_cents}
+    if refund.approval_id is not None:
+        details["approval_id"] = refund.approval_id
     append_run_event(
         connection,
         refund.run_id,
         kind="refund.recorded",
         actor_type="system",
-        details={"refund_id": refund.id, "order_ref": refund.order_ref, "amount_cents": refund.amount_cents},
+        details=details,
         occurred_at_ms=refund.created_at_ms,
     )
 
@@ -149,7 +170,7 @@ def _record_refund(connection: sqlite3.Connection, refund: RefundRecord) -> None
 def list_refunds(connection: sqlite3.Connection) -> list[RefundRecord]:
     rows = connection.execute(
         """
-        SELECT id, operation_key, order_ref, run_id, amount_cents, created_at_ms
+        SELECT id, operation_key, order_ref, run_id, amount_cents, created_at_ms, approval_id
         FROM refunds ORDER BY created_at_ms, id
         """,
     )

@@ -5,6 +5,7 @@ from typing import Any
 
 from openai.types.responses import FunctionToolParam
 
+from reliant_ai.domain.returns import RefundResult
 from reliant_ai.storage.refunds import check_return_policy, lookup_order, request_refund
 
 
@@ -47,7 +48,10 @@ def execute_tool(
     if name == "check_return_policy":
         return asdict(check_return_policy(connection, run_id))
 
-    result = request_refund(connection, run_id)
+    return refund_tool_output(request_refund(connection, run_id))
+
+
+def refund_tool_output(result: RefundResult) -> dict[str, Any]:
     return {
         "decision": asdict(result.decision),
         "refund": (

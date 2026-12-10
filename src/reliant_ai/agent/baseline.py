@@ -187,11 +187,7 @@ def finish_case(intent: str, trace: list[ToolExchange], model_reply: str) -> tup
                 continue
             refund = exchange.output.get("refund")
             if refund:
-                cents = refund["amount_cents"]
-                return "refunded", (
-                    f"Simulated refund recorded for {refund['order_ref']} "
-                    f"for ${cents // 100}.{cents % 100:02d}."
-                )
+                return "refunded", refund_reply(refund["order_ref"], refund["amount_cents"])
         if any(
             exchange.output.get("code") == DecisionCode.APPROVAL_REQUIRED
             or exchange.output.get("decision", {}).get("code") == DecisionCode.APPROVAL_REQUIRED
@@ -206,3 +202,7 @@ def finish_case(intent: str, trace: list[ToolExchange], model_reply: str) -> tup
                 return "order_status", reply
 
     return "needs_review", "This case needs manual review."
+
+
+def refund_reply(order_ref: str, cents: int) -> str:
+    return f"Simulated refund recorded for {order_ref} for ${cents // 100}.{cents % 100:02d}."
