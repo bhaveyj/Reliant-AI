@@ -8,8 +8,9 @@ from uuid import UUID
 import pytest
 
 from reliant_ai.domain.cases import CaseInput, IdempotencyConflict, RunVersions
+from reliant_ai.domain.returns import DAY_MS
 from reliant_ai.storage import database as storage
-from reliant_ai.storage.demo import DAY_MS, seed_demo_orders
+from reliant_ai.storage.demo import seed_demo_orders
 from reliant_ai.storage.intake import submit_case
 
 

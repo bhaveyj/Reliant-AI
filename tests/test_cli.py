@@ -3,7 +3,7 @@ import subprocess
 import sys
 
 
-def test_demo_intake_from_cli(tmp_path):
+def test_demo_intake_and_refund_from_cli(tmp_path):
     database = tmp_path / "Demo store" / "cli.sqlite3"
 
     def run(command, *args, check=True):
@@ -31,3 +31,17 @@ def test_demo_intake_from_cli(tmp_path):
     conflict = run("submit-case", *flags, "--message", "Different request.", check=False)
     assert conflict.returncode == 2
     assert "different request" in conflict.stderr
+
+    run_flag = ("--run-id", first["run_id"])
+    order = json.loads(run("lookup-order", *run_flag).stdout)
+    decision = json.loads(run("check-return-policy", *run_flag).stdout)
+    assert order["order_ref"] == "order-205"
+    assert decision["code"] == "eligible"
+    assert decision["amount_cents"] == order["total_cents"] == 6500
+
+    first_refund = json.loads(run("request-refund", *run_flag).stdout)
+    retry_refund = json.loads(run("request-refund", *run_flag).stdout)
+    ledger = json.loads(run("refund-ledger").stdout)
+    assert first_refund["created"]
+    assert retry_refund == {**first_refund, "created": False}
+    assert ledger == [first_refund["refund"]]

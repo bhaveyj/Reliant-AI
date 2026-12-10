@@ -1,10 +1,9 @@
 import sqlite3
 from time import time_ns
 
+from reliant_ai.domain.returns import DAY_MS
+
 from .database import write_transaction
-
-
-DAY_MS = 86_400_000
 
 
 def seed_demo_orders(connection: sqlite3.Connection, *, now_ms: int | None = None) -> int:

@@ -34,8 +34,8 @@ The API and CLI call the same application services. The workflow coordinates mod
 | --- | --- | --- | --- |
 | F00 | Local setup | | Complete |
 | F01 | SQLite storage and case intake | F00 | Complete |
-| F02 | Order, policy, and refund tools | F01 | Next |
-| F03 | Real tool-calling baseline | F02 | Planned |
+| F02 | Order, policy, and refund tools | F01 | Complete |
+| F03 | Real tool-calling baseline | F02 | Next |
 | F04 | Checkpointed execution | F03 | Planned |
 | F05 | Human review and escalation | F04 | Planned |
 | F06 | Crash recovery and replay | F05 | Planned |
@@ -63,6 +63,8 @@ Move the reviewed SQL into the Python package as migration 001 and update the sc
 Bind tool calls to the customer and order recorded on the case. The policy uses an inclusive 30-day window after delivery, allows one full refund per order, and requires approval at $100.00 or more. Use integer cents and a stable operation key derived from run and order. Write the refund and its audit event together.
 
 **Done when** tests cover order ownership, missing orders, ineligible items, the time and amount boundaries, and two competing refund attempts. A retry returns its original refund record. A tool verifies that approval is required and leaves the ledger empty until the operator decision is wired into the workflow in F05.
+
+**Delivered** `lookup-order`, `check-return-policy`, and `request-refund` use the customer and order on the saved run. `refund-ledger` shows the committed simulated refunds. Approval-required requests return a decision for human review, which will be wired into the workflow in F05.
 
 ### F03 · Real tool-calling baseline
 

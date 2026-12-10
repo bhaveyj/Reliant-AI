@@ -8,9 +8,11 @@ import sqlite3
 import sys
 
 from .domain.cases import CaseInput, CaseIntent, RunVersions
+from .domain.returns import DEFAULT_POLICY_VERSION
 from .storage.database import UnsupportedSchemaError, connect_database, initialize_database
 from .storage.demo import seed_demo_orders
 from .storage.intake import submit_case
+from .storage.refunds import check_return_policy, list_refunds, lookup_order, request_refund
 
 
 def _doctor(_: Namespace) -> int:
@@ -55,6 +57,19 @@ def _submit_case(args: Namespace) -> int:
     return 0
 
 
+def _run_order_tool(args: Namespace) -> int:
+    with connect_database(args.db) as connection:
+        result = args.tool(connection, args.run_id)
+    print(json.dumps(asdict(result) if result is not None else None))
+    return 0
+
+
+def _refund_ledger(args: Namespace) -> int:
+    with connect_database(args.db) as connection:
+        print(json.dumps([asdict(refund) for refund in list_refunds(connection)]))
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = ArgumentParser(prog="python -m reliant_ai")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -81,8 +96,20 @@ def main(argv: Sequence[str] | None = None) -> int:
     intake.add_argument("--message", required=True)
     intake.add_argument("--model-id", default="fixture-v1")
     intake.add_argument("--prompt-version", default="support-v1")
-    intake.add_argument("--policy-version", default="returns-v1")
+    intake.add_argument("--policy-version", default=DEFAULT_POLICY_VERSION)
     intake.set_defaults(handler=_submit_case)
+
+    for name, help_text, tool in (
+        ("lookup-order", "look up the order linked to a run", lookup_order),
+        ("check-return-policy", "evaluate return eligibility for a run", check_return_policy),
+        ("request-refund", "record an eligible simulated refund", request_refund),
+    ):
+        command = commands.add_parser(name, parents=[database_options], help=help_text)
+        command.add_argument("--run-id", required=True)
+        command.set_defaults(handler=_run_order_tool, tool=tool)
+    commands.add_parser(
+        "refund-ledger", parents=[database_options], help="list simulated refunds",
+    ).set_defaults(handler=_refund_ledger)
 
     args = parser.parse_args(argv)
     try:

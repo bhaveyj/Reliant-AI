@@ -40,9 +40,28 @@ The CLI creates a database at `data/reliant.sqlite3`. Add `--db PATH` after a co
 
 Submission returns a case ID, a run ID, and status `queued`. Repeat the same command to get the same IDs with `"created": false`. Reusing that key for different input returns a conflict. Keys are scoped to the supplied operator, which defaults to `demo-operator` in the local CLI.
 
+## Try return eligibility and the refund ledger
+
+After initializing and seeding a fresh database, run the following in PowerShell with the virtual environment active.
+
+```powershell
+$eligible = python -m reliant_ai submit-case --idempotency-key demo-1 --customer-ref customer-101 --order-ref order-205 --intent refund_request --message "Please refund my order." | ConvertFrom-Json
+python -m reliant_ai lookup-order --run-id $eligible.run_id
+python -m reliant_ai check-return-policy --run-id $eligible.run_id
+python -m reliant_ai request-refund --run-id $eligible.run_id
+python -m reliant_ai request-refund --run-id $eligible.run_id
+
+$review = python -m reliant_ai submit-case --idempotency-key demo-review --customer-ref customer-101 --order-ref order-204 --intent refund_request --message "Please check my return." | ConvertFrom-Json
+python -m reliant_ai check-return-policy --run-id $review.run_id
+python -m reliant_ai request-refund --run-id $review.run_id
+python -m reliant_ai refund-ledger
+```
+
+The $65.00 order is eligible. Both refund requests return the same refund ID, and `created` is true on the first call. The $120.00 order requires approval, so the ledger contains one entry. These CLI commands operate on synthetic orders and a local SQLite ledger.
+
 ## Project status
 
-Local setup, SQLite storage, and retry-safe case intake are complete. The next feature adds order lookup, return-policy checks, and simulated refund tools.
+Local setup, SQLite storage, case intake, and the order and refund tools are complete. The next feature connects the single-agent loop to the OpenAI Responses API.
 
 - [Feature roadmap and acceptance criteria](docs/implementation-plan.md)
 - [Initial SQLite migration](src/reliant_ai/storage/migrations/001_initial.sql)
