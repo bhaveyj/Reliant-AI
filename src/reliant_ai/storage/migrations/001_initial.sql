@@ -1,9 +1,5 @@
--- Reliant AI v1 design reference. Apply to a new SQLite database.
--- Every application connection must also enable foreign_keys and set a busy timeout.
+-- Reliant AI's initial schema. The storage module applies this migration in a transaction.
 -- All *_at_ms and *_until_ms values are UTC Unix milliseconds.
-PRAGMA foreign_keys = ON;
-PRAGMA journal_mode = WAL;
-BEGIN IMMEDIATE;
 
 CREATE TABLE orders (
     order_ref TEXT PRIMARY KEY NOT NULL,
@@ -112,6 +108,3 @@ CREATE TABLE refunds (
     created_at_ms INTEGER NOT NULL,
     FOREIGN KEY (approval_id, run_id, order_ref) REFERENCES approvals(id, run_id, order_ref)
 ) STRICT;
-
-PRAGMA user_version = 1;
-COMMIT;

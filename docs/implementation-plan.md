@@ -13,11 +13,10 @@ reliant-ai/
   docs/
     implementation-plan.md        Feature order, boundaries, and acceptance checks [F00]
     contracts/
-      schema.sql                  Reviewed draft until F01 packages the migration
       openapi.yaml                Operator API contract [F00, F07]
   src/reliant_ai/
     __main__.py                   CLI entry point [F00]
-    storage/                      SQLite connections, migration, repositories, fixtures [F01]
+    storage/                      SQLite connections, migrations, repositories, fixtures [F01]
     domain/                       Case, order, policy, approval, and refund rules [F01–F05]
     agent/                        Tool schemas, OpenAI adapter, and baseline loop [F03]
     workflow/                     Checkpoints, worker, leases, and restart [F04–F06]
@@ -34,8 +33,8 @@ The API and CLI call the same application services. The workflow coordinates mod
 | ID | Feature | Depends on | Status |
 | --- | --- | --- | --- |
 | F00 | Local setup | | Complete |
-| F01 | SQLite storage and case intake | F00 | Next |
-| F02 | Order, policy, and refund tools | F01 | Planned |
+| F01 | SQLite storage and case intake | F00 | Complete |
+| F02 | Order, policy, and refund tools | F01 | Next |
 | F03 | Real tool-calling baseline | F02 | Planned |
 | F04 | Checkpointed execution | F03 | Planned |
 | F05 | Human review and escalation | F04 | Planned |
@@ -56,6 +55,8 @@ Create a local Git repository, a Python package with a doctor command, a dev ext
 Move the reviewed SQL into the Python package as migration 001 and update the schema link and smoke test to use it. Add a connection factory, repeatable initialization, synthetic orders, and case intake through a small CLI or callable service. On new intake, write the case, queued run, initial checkpoint, and audit entry in one transaction. Record configured model, prompt, and policy versions, using fixture values in storage tests. Scope the intake key to the operator and hash normalized input.
 
 **Done when** a file-backed database reopens with its data intact, repeated initialization preserves data, and repeating intake with the same operator, key, and input returns the same case. Changed input with the same key raises a conflict. A forced failure leaves zero partial intake rows.
+
+**Delivered** `init-db` applies the packaged migration, `seed-demo` inserts six synthetic orders, and `submit-case` creates the case, run, first checkpoint, and audit event. The callable intake shares those retry rules with the CLI.
 
 ### F02 · Order, policy, and refund tools
 

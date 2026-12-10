@@ -1,8 +1,7 @@
-from contextlib import closing
-from pathlib import Path
-import sqlite3
 import subprocess
 import sys
+
+from reliant_ai.storage.database import connect_database, initialize_database
 
 
 def test_installed_cli_checks_the_environment():
@@ -19,14 +18,12 @@ def test_installed_cli_checks_the_environment():
     assert "Setup check passed." in result.stdout
 
 
-def test_reviewed_schema_applies_to_a_fresh_database(tmp_path):
-    root = Path(__file__).resolve().parents[1]
-    schema = (root / "docs" / "contracts" / "schema.sql").read_text(encoding="utf-8")
+def test_packaged_migration_applies_to_a_fresh_database(tmp_path):
+    path = tmp_path / "setup.sqlite3"
+    initialize_database(path)
 
-    with closing(sqlite3.connect(tmp_path / "setup.sqlite3")) as database:
-        database.executescript(schema)
-
-        assert database.execute("PRAGMA user_version").fetchone() == (1,)
-        assert database.execute("PRAGMA foreign_keys").fetchone() == (1,)
-        assert database.execute("PRAGMA journal_mode").fetchone() == ("wal",)
-        assert database.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+    with connect_database(path) as database:
+        assert database.execute("PRAGMA user_version").fetchone()[0] == 1
+        assert database.execute("PRAGMA foreign_keys").fetchone()[0] == 1
+        assert database.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
+        assert database.execute("PRAGMA integrity_check").fetchone()[0] == "ok"

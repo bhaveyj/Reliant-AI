@@ -1,19 +1,19 @@
-from argparse import ArgumentParser
+from argparse import ArgumentParser, Namespace
 from collections.abc import Sequence
 from contextlib import closing
+from dataclasses import asdict
+import json
+from pathlib import Path
 import sqlite3
 import sys
 
+from .domain.cases import CaseInput, CaseIntent, RunVersions
+from .storage.database import UnsupportedSchemaError, connect_database, initialize_database
+from .storage.demo import seed_demo_orders
+from .storage.intake import submit_case
 
-def main(argv: Sequence[str] | None = None) -> int:
-    parser = ArgumentParser(prog="python -m reliant_ai")
-    parser.add_argument(
-        "command",
-        choices=("doctor",),
-        help="doctor checks the local Python and SQLite setup",
-    )
-    parser.parse_args(argv)
 
+def _doctor(_: Namespace) -> int:
     print(f"Python {sys.version.split()[0]}")
     print(f"SQLite {sqlite3.sqlite_version}")
 
@@ -27,6 +27,72 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     print("Setup check passed.")
     return 0
+
+
+def _init_db(args: Namespace) -> int:
+    initialize_database(args.db)
+    print(f"SQLite database initialized at {args.db}.")
+    return 0
+
+
+def _seed_demo(args: Namespace) -> int:
+    with connect_database(args.db) as connection:
+        count = seed_demo_orders(connection)
+    print(f"Inserted {count} synthetic orders.")
+    return 0
+
+
+def _submit_case(args: Namespace) -> int:
+    with connect_database(args.db) as connection:
+        result = submit_case(
+            connection,
+            actor_id=args.actor_id,
+            idempotency_key=args.idempotency_key,
+            payload=CaseInput(args.customer_ref, args.intent, args.message, args.order_ref),
+            versions=RunVersions(args.model_id, args.prompt_version, args.policy_version),
+        )
+    print(json.dumps(asdict(result)))
+    return 0
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = ArgumentParser(prog="python -m reliant_ai")
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("doctor", help="check the local Python and SQLite setup").set_defaults(
+        handler=_doctor,
+    )
+
+    database_options = ArgumentParser(add_help=False)
+    database_options.add_argument("--db", type=Path, default=Path("data/reliant.sqlite3"))
+    commands.add_parser(
+        "init-db", parents=[database_options], help="initialize the SQLite database",
+    ).set_defaults(handler=_init_db)
+    commands.add_parser(
+        "seed-demo", parents=[database_options], help="insert synthetic orders",
+    ).set_defaults(handler=_seed_demo)
+    intake = commands.add_parser(
+        "submit-case", parents=[database_options], help="queue a support case",
+    )
+    intake.add_argument("--actor-id", default="demo-operator")
+    intake.add_argument("--idempotency-key", required=True)
+    intake.add_argument("--customer-ref", required=True)
+    intake.add_argument("--order-ref")
+    intake.add_argument("--intent", choices=list(CaseIntent), required=True)
+    intake.add_argument("--message", required=True)
+    intake.add_argument("--model-id", default="fixture-v1")
+    intake.add_argument("--prompt-version", default="support-v1")
+    intake.add_argument("--policy-version", default="returns-v1")
+    intake.set_defaults(handler=_submit_case)
+
+    args = parser.parse_args(argv)
+    try:
+        return args.handler(args)
+    except ValueError as error:
+        print(str(error), file=sys.stderr)
+        return 2
+    except (OSError, sqlite3.Error, UnsupportedSchemaError) as error:
+        print(str(error), file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":
