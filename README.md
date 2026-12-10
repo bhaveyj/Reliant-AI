@@ -149,9 +149,27 @@ Open the [local Swagger UI](http://127.0.0.1:8000/docs), select **Authorize**, a
 
 The API queues work for the checkpointed worker. Use `work-case` to advance a queued case. The API can read cases, traces, and metrics without contacting OpenAI. Swagger UI loads its assets from its default CDN.
 
+## Run the evaluation benchmark
+
+```sh
+python -m reliant_ai benchmark --output data/benchmark-scripted.json
+```
+
+The default suite runs 42 synthetic scenarios in both modes, for 84 trials without an API key. Each trial starts with a fresh temporary SQLite database. The baseline restarts the same logical case from intake after an injected interruption. The checkpointed worker takes over after simulated lease expiry and resumes its saved tool plan. Both use the production tools and refund protections. Twelve scenarios interrupt execution at a refund transaction boundary, six before commit and six after commit. Approval cases end at the operator handoff in both modes.
+
+The JSON report includes scenario, case and run IDs, expected and actual outcomes, tool decisions per attempt, checkpoint and receipt evidence for fault trials, and aggregate metrics with denominators. Model-call counts include both attempts and count calls to the provider adapter. Latency measures local elapsed time from execution through recovery with lease waiting skipped. The scripted timings include the local SDK mock and SQLite work. The command exits with code 1 if any trial fails and still writes the report.
+
+To evaluate actual model tool behavior, configure `OPENAI_API_KEY` and choose a model your account can use. This sends the 30 synthetic scenarios without injected faults to OpenAI in both modes and writes a separate report.
+
+```sh
+python -m reliant_ai benchmark --provider live --output data/benchmark-live.json
+```
+
+The eval scores structured decisions and persisted results. It checks the tool path and policy codes, verifies ledger writes and replay identity, and compares the run outcome with the fixture's expectation. GitHub Actions runs the scripted benchmark and the regression test that deliberately allows an expired refund and checks that the report flags it.
+
 ## Project status
 
-The operator API exposes case intake, the queue, case detail, approval decisions, redacted traces, and metrics through FastAPI. The next feature adds the evaluation harness and benchmark.
+The evaluation harness compares baseline and checkpointed runs on scripted scenarios and supports a separate live model evaluation. The next feature adds the operator dashboard.
 
 - [Feature roadmap and acceptance criteria](docs/implementation-plan.md)
 - [Initial SQLite migration](src/reliant_ai/storage/migrations/001_initial.sql)

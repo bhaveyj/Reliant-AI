@@ -22,7 +22,7 @@ reliant-ai/
     workflow/                     Checkpoints, worker, leases, and restart [F04–F06]
     api/                          FastAPI routes and request/response mapping [F07]
   tests/                          Setup, unit, database, subprocess, and API tests
-  evals/                          Fixtures, expected outcomes, and benchmark runner [F08]
+    evals/                        Fixtures, expected outcomes, and benchmark runner [F08]
   web/                            React and TypeScript operator UI [F09]
 ```
 
@@ -40,8 +40,8 @@ The API and CLI call the same application services. The workflow coordinates mod
 | F05 | Human review and escalation | F04 | Complete |
 | F06 | Crash recovery and replay | F05 | Complete |
 | F07 | Operator API, traces, and metrics | F06 | Complete |
-| F08 | Evaluation harness and benchmark | F07 | Next |
-| F09 | Operator dashboard | F07 | Planned |
+| F08 | Evaluation harness and benchmark | F07 | Complete |
+| F09 | Operator dashboard | F07 | Next |
 | F10 | Portfolio demo and documentation | F08, F09 | Planned |
 
 ### F00 · Local setup
@@ -111,6 +111,8 @@ Implement the six operations in the OpenAPI contract for intake, queue, case det
 Use the same tools, policy, fixtures, and model settings for the baseline and checkpointed runs. The baseline restarts the logical case from intake after interruption. The checkpointed run continues from the saved phase. Both use the same refund protections. Reset data per scenario and inject matching failures. Record scripted fault tests and live model evaluations separately.
 
 **Done when** one command produces a report with at least 42 scenarios, case IDs, run modes, and denominators. Report correct outcomes, valid tool decisions, recovery success, duplicate refunds, model calls, and latency. Verify that the checks detect a deliberate regression, such as permitting an ineligible refund.
+
+**Delivered** `benchmark` runs 42 scripted scenarios in each mode, including 12 matched refund interruptions. It checks the outcome, tool decisions, ledger, and recovery path, reports per-trial evidence and aggregate metrics, and exits nonzero on regressions. CI runs the full scripted suite. A separate live-provider command evaluates the 30 scenarios without injected faults.
 
 ### F09 · Operator dashboard
 

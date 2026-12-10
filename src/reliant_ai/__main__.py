@@ -117,6 +117,32 @@ def _decide_approval(args: Namespace) -> int:
     return 0
 
 
+def _benchmark(args: Namespace) -> int:
+    from .evals.report import benchmark
+
+    report = benchmark(args.provider, args.model_id)
+    if args.output is None:
+        print(json.dumps(report, indent=2))
+    else:
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        args.output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+        print(f"{report['provider']} benchmark with {report['scenario_count']} scenarios and {report['trial_count']} trials")
+        for mode, summary in report["summary"].items():
+            outcomes = summary["correct_outcomes"]
+            tools = summary["valid_tool_decisions"]
+            recovery = summary["recovery"]
+            print(
+                f"{mode}: {outcomes['passed']}/{outcomes['total']} correct outcomes, "
+                f"{tools['passed']}/{tools['total']} valid tool paths, "
+                f"{recovery['passed']}/{recovery['total']} recovered, "
+                f"{summary['duplicate_refunds']['count']} duplicate refunds, "
+                f"{summary['model_calls']['count']} model calls, "
+                f"p95 {summary['latency_ms']['p95']} ms"
+            )
+        print(f"Full report: {args.output}")
+    return 0 if report["passed"] else 1
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = ArgumentParser(prog="python -m reliant_ai")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -184,6 +210,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     approval.add_argument("--note")
     approval.add_argument("--token-stdin", action="store_true", help="read the reviewer token from stdin")
     approval.set_defaults(handler=_decide_approval)
+
+    benchmark = commands.add_parser("benchmark", help="compare baseline and checkpointed execution on fresh fixtures")
+    benchmark.add_argument("--provider", choices=["scripted", "live"], default="scripted")
+    benchmark.add_argument("--model-id", default=DEFAULT_MODEL_ID)
+    benchmark.add_argument("--output", type=Path, help="write the full JSON report to this path")
+    benchmark.set_defaults(handler=_benchmark)
 
     args = parser.parse_args(argv)
     try:
