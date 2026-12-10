@@ -39,8 +39,8 @@ The API and CLI call the same application services. The workflow coordinates mod
 | F04 | Checkpointed execution | F03 | Complete |
 | F05 | Human review and escalation | F04 | Complete |
 | F06 | Crash recovery and replay | F05 | Complete |
-| F07 | Operator API, traces, and metrics | F06 | Next |
-| F08 | Evaluation harness and benchmark | F07 | Planned |
+| F07 | Operator API, traces, and metrics | F06 | Complete |
+| F08 | Evaluation harness and benchmark | F07 | Next |
 | F09 | Operator dashboard | F07 | Planned |
 | F10 | Portfolio demo and documentation | F08, F09 | Planned |
 
@@ -103,6 +103,8 @@ Reclaim expired leases, increment the lease version on takeover, and check it on
 Implement the six operations in the OpenAPI contract for intake, queue, case detail, decisions, traces, and metrics. Use a configured bearer credential mapped to an operator ID. Expose redacted, ordered events and label end-to-end latency as including approval wait.
 
 **Done when** integration tests verify the contract, authentication, pagination, retry behavior, and approval conflicts. A case trace shows the order lookup, policy decision, approval or escalation, refund outcome, and recovery events that occurred.
+
+**Delivered** FastAPI serves the six operator routes and interactive docs at `/docs`. Case intake and review reuse the SQLite services. The API returns paginated queues and traces, and computes status counts, recovered runs, and nearest-rank p95 duration from the selected case cohort.
 
 ### F08 · Evaluation harness and benchmark
 

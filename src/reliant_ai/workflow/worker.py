@@ -195,7 +195,7 @@ def _advance_model(client: OpenAI, case: AgentCase, snapshot: _Snapshot) -> _Adv
         for exchange in reversed(snapshot.trace):
             decision = exchange.output.get("decision", exchange.output)
             if decision.get("code") == DecisionCode.APPROVAL_REQUIRED:
-                return _request_approval(snapshot, decision)
+                return _request_approval(snapshot, decision, exchange)
     return _escalation(_referral_reason(snapshot, outcome), reply)
 
 
@@ -219,10 +219,14 @@ def _advance_tool(
         if plan.name == "check_return_policy":
             _remember_tool(snapshot, exchange)
         # A pending refund function receives its result after the reviewer authorizes it.
-        return _request_approval(snapshot, decision)
+        return _request_approval(snapshot, decision, exchange)
 
     _remember_tool(snapshot, exchange)
     details: dict[str, Any] = {"tool": exchange.name, "call_id": exchange.call_id}
+    if code := decision.get("code") or exchange.output.get("error"):
+        details["decision_code"] = code
+    if exchange.name == "lookup_order" and "status" in exchange.output:
+        details.update({"order_ref": exchange.output["order_ref"], "order_status": exchange.output["status"]})
     if refund := exchange.output.get("refund"):
         details.update({"refund_id": refund["id"], "refund_replayed": not exchange.output["created"]})
     return _Advance("need_model", "tool.completed", details)
@@ -234,12 +238,15 @@ def _remember_tool(snapshot: _Snapshot, exchange: ToolExchange) -> None:
     snapshot.planned_tool = None
 
 
-def _request_approval(snapshot: _Snapshot, decision: dict[str, Any]) -> _Advance:
+def _request_approval(snapshot: _Snapshot, decision: dict[str, Any], exchange: ToolExchange) -> _Advance:
     proposal = ApprovalProposal(str(uuid4()), decision["order_ref"], decision["amount_cents"])
     snapshot.approval_id = proposal.id
     return _Advance(
         "approval_pending", "approval.requested",
-        {"approval_id": proposal.id, "order_ref": proposal.order_ref, "amount_cents": proposal.amount_cents},
+        {
+            "approval_id": proposal.id, "order_ref": proposal.order_ref, "amount_cents": proposal.amount_cents,
+            "tool": exchange.name, "call_id": exchange.call_id, "decision_code": DecisionCode.APPROVAL_REQUIRED,
+        },
         proposal=proposal,
     )
 

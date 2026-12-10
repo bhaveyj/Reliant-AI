@@ -2,7 +2,7 @@ from dataclasses import dataclass, replace
 import json
 import sqlite3
 
-from reliant_ai.domain.approvals import ApprovalReview, DecisionConflict, ReviewDecision, Reviewer
+from reliant_ai.domain.approvals import ApprovalNotFound, ApprovalReview, DecisionConflict, ReviewDecision, Reviewer
 
 from .checkpoints import Checkpoint, WorkflowError, current_time_ms, insert_checkpoint
 from .database import write_transaction
@@ -43,7 +43,7 @@ def record_decision(
             (approval_id, case_id),
         ).fetchone()
         if row is None:
-            raise ValueError("Approval was not found for this case.")
+            raise ApprovalNotFound("Approval was not found for this case.")
         run_id = row["run_id"]
         approval = ApprovalReview(
             row["id"], row["order_ref"], row["amount_cents"], row["status"],

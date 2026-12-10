@@ -12,6 +12,10 @@ class DecisionConflict(ValueError):
     """The approval already has a different decision."""
 
 
+class ApprovalNotFound(ValueError):
+    """The case does not contain the requested approval."""
+
+
 @dataclass(frozen=True, slots=True)
 class Reviewer:
     id: str

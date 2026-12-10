@@ -133,9 +133,25 @@ The tests kill a worker subprocess immediately before and immediately after the 
 
 During a local run, the worker renews its two-minute lease as it saves steps. After an abrupt exit, another `work-case` invocation can take over once the lease expires. `inspect-case` shows the lease version, expiration, recovery count, and checkpoint history. An expired worker cannot update the run or record a refund. The ledger and refund audit event commit together, and the next checkpoint can replay the original receipt from the ledger.
 
+## Inspect cases in the FastAPI docs
+
+Set `RELIANT_OPERATOR_ID` and `RELIANT_OPERATOR_TOKEN` to a local operator identity and a private bearer token in the API server's environment. Set `RELIANT_DB_PATH` to the SQLite file you initialized and ran the worker against. It defaults to `data/reliant.sqlite3`.
+
+```sh
+python -m uvicorn reliant_ai.api.app:create_app --factory --host 127.0.0.1 --port 8000
+```
+
+Open the [local Swagger UI](http://127.0.0.1:8000/docs), select **Authorize**, and enter the operator token. Expand an operation, select **Try it out**, enter its parameters, and select **Execute**.
+
+1. Run `GET /v1/cases` to find a case ID. Run `GET /v1/cases/{case_id}` with that ID to inspect its current status, outcome, approval, and refund.
+2. Run `GET /v1/cases/{case_id}/trace` with the same ID. Use `next_after` as the next `after` value to page through the audit events.
+3. Run `GET /v1/metrics` for the last seven days, or pass a timezone-aware `since` timestamp. The p95 is the end-to-end elapsed time for terminal cases in that cohort and includes approval wait.
+
+The API queues work for the checkpointed worker. Use `work-case` to advance a queued case. The API can read cases, traces, and metrics without contacting OpenAI. Swagger UI loads its assets from its default CDN.
+
 ## Project status
 
-The checkpointed worker supports human refund review, lease takeover, and refund replay after a process crash. The next feature adds the operator API, traces, and metrics.
+The operator API exposes case intake, the queue, case detail, approval decisions, redacted traces, and metrics through FastAPI. The next feature adds the evaluation harness and benchmark.
 
 - [Feature roadmap and acceptance criteria](docs/implementation-plan.md)
 - [Initial SQLite migration](src/reliant_ai/storage/migrations/001_initial.sql)
