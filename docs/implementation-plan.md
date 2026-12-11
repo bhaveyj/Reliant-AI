@@ -36,7 +36,7 @@ The API and CLI call the same application services. The workflow coordinates mod
 | F00 | Local setup | | Complete |
 | F01 | SQLite storage and case intake | F00 | Complete |
 | F02 | Order, policy, and refund tools | F01 | Complete |
-| F03 | Real tool-calling baseline | F02 | Implemented, live smoke pending |
+| F03 | Real tool-calling baseline | F02 | Complete |
 | F04 | Checkpointed execution | F03 | Complete |
 | F05 | Human review and escalation | F04 | Complete |
 | F06 | Crash recovery and replay | F05 | Complete |
@@ -73,7 +73,7 @@ Add an OpenAI Responses API adapter and a bounded single-agent loop. Validate to
 
 **Done when** one live order inquiry and one eligible simulated refund each exercise actual provider tool calling. Scripted tests also reject invalid arguments and stop at the tool-call limit.
 
-**Delivered** `run-case` uses the OpenAI SDK, sends each tool result with its call ID, and emits a trace. The scripted SDK tests cover an order inquiry, a simulated refund, and a restart after a provider failure. A live key is needed to verify the two hosted smoke cases.
+**Delivered** `run-case` uses the OpenAI SDK, sends each tool result with its call ID, and emits a trace. The scripted SDK tests cover an order inquiry, a simulated refund, and a restart after a provider failure. The two hosted smoke cases passed with `gpt-6-luna`. The model called the order lookup for both cases and the policy and refund tools for the refund case. SQLite recorded one $65 receipt.
 
 ### F04 · Checkpointed execution
 

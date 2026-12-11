@@ -105,7 +105,7 @@ python -m reliant_ai refund-ledger --db $db
 
 `run-case` prints the configured model, model returned by the API, prompt version, and a trace with each function name, call ID, and tool result. The agent uses case-scoped tools and reports refund success from the committed SQLite record. The baseline starts from the saved case each time. Retrying after a refund commit reuses the original ledger row when the model calls the refund tool again.
 
-Run `python -m pytest tests/test_agent.py` to exercise the SDK integration with scripted API responses. These tests use the real tool functions and SQLite ledger without credentials. Live API smoke verification is pending. [OpenAI function calling guide](https://developers.openai.com/api/docs/guides/function-calling)
+The hosted smoke run with `gpt-6-luna` looked up the shipped order, then completed the separate refund case through order lookup, return policy, and refund creation. The simulated ledger contained one $65.00 receipt. Run `python -m pytest tests/test_agent.py` to exercise the SDK integration with scripted API responses and the real tools and SQLite ledger without credentials. [OpenAI function calling guide](https://developers.openai.com/api/docs/guides/function-calling)
 
 ## Try checkpoint pause and resume
 
@@ -237,7 +237,7 @@ From `web`, run `npm run build` and `npx playwright install chromium`, then `npm
 
 ## Project status
 
-The portfolio demo and scripted benchmark run without API credentials. The hosted OpenAI smoke cases are tracked separately in the roadmap.
+The portfolio demo and scripted benchmark run without API credentials.
 
 - [Feature roadmap and acceptance criteria](docs/implementation-plan.md)
 - [Initial SQLite migration](src/reliant_ai/storage/migrations/001_initial.sql)
