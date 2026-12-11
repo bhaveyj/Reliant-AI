@@ -19,3 +19,5 @@ dist/
 # Frontend build artifacts
 node_modules/
 /web/dist/
+/web/playwright-report/
+/web/test-results/

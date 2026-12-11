@@ -167,9 +167,34 @@ python -m reliant_ai benchmark --provider live --output data/benchmark-live.json
 
 The eval scores structured decisions and persisted results. It checks the tool path and policy codes, verifies ledger writes and replay identity, and compares the run outcome with the fixture's expectation. GitHub Actions runs the scripted benchmark and the regression test that deliberately allows an expired refund and checks that the report flags it.
 
+## Try the operator dashboard
+
+With the Python environment active, start the loopback demo from the repository root. It creates a temporary SQLite database and uses scripted model replies.
+
+```sh
+python web/demo.py --sample-cases
+```
+
+In a second terminal, use Node.js 22.12+ (or 20.19+) and install the locked frontend dependencies.
+
+```sh
+cd web
+npm ci
+npm run dev
+```
+
+1. Open [the operator dashboard](http://127.0.0.1:5173) and connect with the local demo token `reliant-local-demo`.
+2. Choose **New case** and submit a refund request for `customer-101` and `order-204`. The demo worker prepares the $120.00 proposal. Approve it and check the receipt in **Refund ledger**.
+3. Submit a second refund request for `customer-101` and `order-210`. Deny the $145.00 proposal and check that the case escalates with an empty ledger.
+4. Expand an event in **Execution trace** to see its audit details. Use **Workflow metrics** to inspect counts and p95 case time for the selected window.
+
+To connect to an existing storefront database, run the normal [FastAPI server](#inspect-cases-in-the-fastapi-docs), enter its configured operator token, and run `work-case` to process queued work. The dashboard sends requests through Vite's same-origin proxy to port 8000 by default. Set `RELIANT_API_URL` before starting Vite to use a different API address. The dashboard keeps the operator token in memory until disconnect or reload.
+
+From `web`, run `npm run build` and `npx playwright install chromium`, then `npm test` with the Python environment active. Playwright starts the isolated demo and dashboard on separate test ports.
+
 ## Project status
 
-The evaluation harness compares baseline and checkpointed runs on scripted scenarios and supports a separate live model evaluation. The next feature adds the operator dashboard.
+The operator dashboard exposes case intake, the review queue, refund decisions and ledger, execution traces, and workflow metrics. The next feature packages the portfolio demo and reproduction notes.
 
 - [Feature roadmap and acceptance criteria](docs/implementation-plan.md)
 - [Initial SQLite migration](src/reliant_ai/storage/migrations/001_initial.sql)

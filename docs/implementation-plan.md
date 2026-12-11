@@ -41,8 +41,8 @@ The API and CLI call the same application services. The workflow coordinates mod
 | F06 | Crash recovery and replay | F05 | Complete |
 | F07 | Operator API, traces, and metrics | F06 | Complete |
 | F08 | Evaluation harness and benchmark | F07 | Complete |
-| F09 | Operator dashboard | F07 | Next |
-| F10 | Portfolio demo and documentation | F08, F09 | Planned |
+| F09 | Operator dashboard | F07 | Complete |
+| F10 | Portfolio demo and documentation | F08, F09 | Next |
 
 ### F00 · Local setup
 
@@ -119,6 +119,8 @@ Use the same tools, policy, fixtures, and model settings for the baseline and ch
 Build a React and TypeScript case queue, case detail and approval controls, trace timeline, and metrics view. Use the FastAPI contract for loading, errors, empty states, and status updates.
 
 **Done when** an operator can submit a case, approve or deny a proposal, inspect a terminal outcome, and review the resulting trace and metrics from the UI.
+
+**Delivered** The React dashboard calls the six FastAPI operations for intake, the queue, case detail, refund decisions, traces, and metrics. It shows recorded receipts and escalations, supports status filters and paginated data, and refreshes active workflow state. Chromium CI exercises both refund decisions and intake replay against the real API, SQLite, and the worker with scripted model replies.
 
 ### F10 · Portfolio demo and documentation
 
