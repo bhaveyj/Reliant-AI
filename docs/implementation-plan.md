@@ -21,8 +21,9 @@ reliant-ai/
     agent/                        Tool schemas, OpenAI adapter, and baseline loop [F03]
     workflow/                     Checkpoints, worker, leases, and restart [F04–F06]
     api/                          FastAPI routes and request/response mapping [F07]
-  tests/                          Setup, unit, database, subprocess, and API tests
     evals/                        Fixtures, expected outcomes, and benchmark runner [F08]
+    demo/                         Portfolio crash runner and evidence report [F10]
+  tests/                          Setup, unit, database, subprocess, and API tests
   web/                            React and TypeScript operator UI [F09]
 ```
 
@@ -42,7 +43,7 @@ The API and CLI call the same application services. The workflow coordinates mod
 | F07 | Operator API, traces, and metrics | F06 | Complete |
 | F08 | Evaluation harness and benchmark | F07 | Complete |
 | F09 | Operator dashboard | F07 | Complete |
-| F10 | Portfolio demo and documentation | F08, F09 | Next |
+| F10 | Portfolio demo and documentation | F08, F09 | Complete |
 
 ### F00 · Local setup
 
@@ -127,3 +128,5 @@ Build a React and TypeScript case queue, case detail and approval controls, trac
 Document setup, a one-command local demo, and benchmark reproduction. Record the forced crash and show the single ledger entry and recovered case. Include architecture trade-offs and observed benchmark results in the README.
 
 **Done when** another developer can reproduce the demo from a fresh checkout, obtain a benchmark report, and verify every metric cited in the README or resume.
+
+**Delivered** `demo` kills a real worker subprocess after the refund commit, verifies that a replacement resumes the saved checkpoint, and checks that the receipt and ledger count stay the same. `--output-dir` keeps the HTML walkthrough, JSON evidence, and SQLite database. README documents the setup, benchmark commands, measured scripted results, and architecture trade-offs. CI runs both the demo and benchmark on Linux and Windows.

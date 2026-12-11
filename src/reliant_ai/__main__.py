@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import sqlite3
 import sys
+from tempfile import TemporaryDirectory, mkdtemp
 
 from .agent.baseline import DEFAULT_MODEL_ID, DEFAULT_PROMPT_VERSION, AgentError, openai_client, run_case
 from .domain.approvals import ReviewDecision, authenticate_reviewer
@@ -143,6 +144,23 @@ def _benchmark(args: Namespace) -> int:
     return 0 if report["passed"] else 1
 
 
+def _portfolio_demo(args: Namespace) -> int:
+    from .demo.portfolio import run_portfolio_demo
+    from .demo.report import print_summary, write_report
+
+    if args.output_dir is None:
+        with TemporaryDirectory(prefix="reliant-portfolio-") as directory:
+            print_summary(run_portfolio_demo(Path(directory)))
+    else:
+        args.output_dir.mkdir(parents=True, exist_ok=True)
+        directory = Path(mkdtemp(prefix="run-", dir=args.output_dir.resolve()))
+        run = run_portfolio_demo(directory)
+        write_report(directory, run)
+        print_summary(run)
+        print(f"Open {directory / 'report.html'}")
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = ArgumentParser(prog="python -m reliant_ai")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -216,6 +234,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     benchmark.add_argument("--model-id", default=DEFAULT_MODEL_ID)
     benchmark.add_argument("--output", type=Path, help="write the full JSON report to this path")
     benchmark.set_defaults(handler=_benchmark)
+
+    demo = commands.add_parser("demo", help="kill and recover a simulated refund worker in an isolated database")
+    demo.add_argument("--output-dir", type=Path, help="keep a new run's visual report, JSON evidence and SQLite database")
+    demo.set_defaults(handler=_portfolio_demo)
 
     args = parser.parse_args(argv)
     try:

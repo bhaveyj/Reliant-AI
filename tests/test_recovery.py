@@ -2,15 +2,13 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
 import json
 from pathlib import Path
-import subprocess
-import sys
 from threading import Barrier
-from time import monotonic, sleep
 from unittest.mock import patch
 
 import httpx
 import pytest
 
+from reliant_ai.demo.crash import terminate_refund_worker
 from reliant_ai.storage import checkpoints
 from reliant_ai.storage.database import connect_database, initialize_database
 from reliant_ai.storage.demo import seed_demo_orders
@@ -21,62 +19,10 @@ from test_agent import case_run, refund_flow, scripted_openai, tool_outputs
 from test_approvals import decide, stage_proposal
 
 
-CRASH_WORKER = """
-from contextlib import contextmanager
-from pathlib import Path
-import sys
-
-from reliant_ai.storage import refunds
-from reliant_ai.storage.database import connect_database
-from reliant_ai.workflow.worker import work_once
-
-path, run_id, point, marker = sys.argv[1:]
-write_transaction = refunds.write_transaction
-
-def stop_for_parent():
-    Path(marker).write_text(point, encoding="utf-8")
-    sys.stdin.read(1)
-    raise AssertionError("Expected the parent to terminate this worker.")
-
-@contextmanager
-def refund_transaction_with_pause(connection):
-    with write_transaction(connection):
-        yield
-        assert connection.execute("SELECT id FROM refunds WHERE run_id = ?", (run_id,)).fetchone()
-        if point == "before_commit":
-            stop_for_parent()
-    if point == "after_commit":
-        stop_for_parent()
-
-refunds.write_transaction = refund_transaction_with_pause
-with connect_database(path) as database:
-    work_once(database, run_id=run_id, max_steps=1)
-"""
-
-
 def initialize(path):
     initialize_database(path)
     with connect_database(path) as db:
         seed_demo_orders(db)
-
-
-def terminate_refund_worker(path, run_id, point):
-    marker = path.with_suffix(f".{point}.ready")
-    command = [sys.executable, "-c", CRASH_WORKER, str(path), run_id, point, str(marker)]
-    with subprocess.Popen(
-        command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-    ) as process:
-        deadline = monotonic() + 20
-        try:
-            while not marker.is_file() and process.poll() is None and monotonic() < deadline:
-                sleep(0.025)
-            reached_boundary = marker.is_file() and process.poll() is None
-        finally:
-            if process.poll() is None:
-                process.kill()
-            _, errors = process.communicate(timeout=10)
-        assert reached_boundary, f"Worker did not reach {point}: {errors}"
-        assert process.returncode != 0
 
 
 def events_for(db, run_id):

@@ -33,6 +33,8 @@ jobs:
         run: python -m reliant_ai doctor
       - name: Run tests
         run: python -m pytest
+      - name: Run portfolio crash demo
+        run: python -m reliant_ai demo --output-dir data/portfolio-demo
       - name: Run scripted benchmark
         run: python -m reliant_ai benchmark --output data/benchmark-scripted.json
 

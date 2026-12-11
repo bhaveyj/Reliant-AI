@@ -1,6 +1,31 @@
 # Reliant AI
 
-Reliant AI is a portfolio project for a crash-resilient customer-support agent. The simulated storefront workflow will look up an order, apply the return policy, and record a refund or send the case to an operator. The main demo will interrupt a worker immediately after a refund commits and show the case completing after restart with one refund in the ledger.
+Reliant AI is a crash-resilient customer-support agent for a simulated storefront. It looks up orders, applies return policy, and records a refund or escalates the case to a human. FastAPI and a React dashboard expose the case, approval, audit trace, and workflow metrics.
+
+## Run the portfolio demo
+
+After [local setup](#local-setup), run one command from the checkout with the virtual environment active. The demo uses synthetic data and scripted model replies.
+
+```sh
+python -m reliant_ai demo --output-dir data/portfolio-demo
+```
+
+![Recorded Reliant AI run showing the worker crash after refund commit, takeover at checkpoint 6, and one $65 receipt reused in the final ledger.](docs/media/crash-recovery.png)
+
+1. The command seeds a fresh database and starts a worker subprocess. It kills that process immediately after the $65 refund commits, while checkpoint 6 still holds the planned refund tool.
+2. An attempted takeover just before expiry is blocked. The command advances the demo clock to the saved lease expiry, then runs a replacement worker from checkpoint 6.
+3. The replacement reuses the original receipt and completes the case. The command checks that the ledger contains the same single receipt and the audit trail contains one refund commit.
+
+Open the printed `report.html` path for the visual walkthrough. The same run directory contains `report.json` with the process IDs, exit code, lease and checkpoint evidence, and ordered audit events. It also contains `store.sqlite3`.
+
+Use the `run_id` in the report and the printed run directory to inspect the SQLite evidence independently.
+
+```sh
+python -m reliant_ai inspect-case --db "data/portfolio-demo/run-<suffix>/store.sqlite3" --run-id "<run_id>"
+python -m reliant_ai refund-ledger --db "data/portfolio-demo/run-<suffix>/store.sqlite3"
+```
+
+Each invocation creates a new run directory. Run `python -m reliant_ai demo` for the terminal walkthrough with temporary storage. GitHub Actions runs the portfolio demo on Linux and Windows.
 
 ## Local setup
 
@@ -159,6 +184,18 @@ The default suite runs 42 synthetic scenarios in both modes, for 84 trials witho
 
 The JSON report includes scenario, case and run IDs, expected and actual outcomes, tool decisions per attempt, checkpoint and receipt evidence for fault trials, and aggregate metrics with denominators. Model-call counts include both attempts and count calls to the provider adapter. Latency measures local elapsed time from execution through recovery with lease waiting skipped. The scripted timings include the local SDK mock and SQLite work. The command exits with code 1 if any trial fails and still writes the report.
 
+### Reproduced scripted results
+
+| Metric | Baseline | Checkpointed |
+| --- | ---: | ---: |
+| Correct outcomes | 42/42 | 42/42 |
+| Valid tool paths | 42/42 | 42/42 |
+| Recovery success | 12/12 | 12/12 |
+| Duplicate refunds | 0 in 42 trials | 0 in 42 trials |
+| Model calls | 172 across 42 trials | 132 across 42 trials |
+
+The checkpointed mode used 40 fewer model calls, a 23.3% reduction in this scripted suite. Verify the table in `summary.baseline` and `summary.checkpointed` in the generated JSON. For per-attempt proof, find the two `refund-standard-after-commit` trials and compare `attempts`, `refund_ids_at_interrupt`, and `ledger`. The report also contains p50 and p95 latency measured on the machine running it.
+
 To evaluate actual model tool behavior, configure `OPENAI_API_KEY` and choose a model your account can use. This sends the 30 synthetic scenarios without injected faults to OpenAI in both modes and writes a separate report.
 
 ```sh
@@ -192,9 +229,15 @@ To connect to an existing storefront database, run the normal [FastAPI server](#
 
 From `web`, run `npm run build` and `npx playwright install chromium`, then `npm test` with the Python environment active. Playwright starts the isolated demo and dashboard on separate test ports.
 
+## Architecture trade-offs
+
+- **Checkpoints and replay.** Persisting a planned tool and its result adds SQLite writes and storage for provider context. A replacement can resume at the saved step. The baseline starts from intake and may repeat model calls.
+- **Refund consistency.** SQLite commits the simulated receipt and its audit event together. A stable operation key recovers the same receipt on replay, and unique run and order constraints prevent a second ledger entry. SQLite serializes writes, and an external payment provider would need its own idempotency guarantee.
+- **Worker ownership.** A versioned lease fences stale workers. The lease window reserves time for the current worker and delays takeover after a crash. The portfolio demo accelerates that window with a test clock.
+
 ## Project status
 
-The operator dashboard exposes case intake, the review queue, refund decisions and ledger, execution traces, and workflow metrics. The next feature packages the portfolio demo and reproduction notes.
+The portfolio demo and scripted benchmark run without API credentials. The hosted OpenAI smoke cases are tracked separately in the roadmap.
 
 - [Feature roadmap and acceptance criteria](docs/implementation-plan.md)
 - [Initial SQLite migration](src/reliant_ai/storage/migrations/001_initial.sql)
